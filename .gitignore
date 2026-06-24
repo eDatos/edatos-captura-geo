@@ -1,0 +1,5 @@
+# Config de despliegue por entorno: trae credenciales/secretos -> NO versionar.
+# La plantilla sí se versiona.
+deploy.env
+deploy.env.*
+!deploy.env.example
