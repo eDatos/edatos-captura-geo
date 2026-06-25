@@ -206,6 +206,31 @@ submódulos del paso 1.
 
 ---
 
+## Integración continua (CI)
+
+> El `.gitlab-ci.yml` de este montaje **se define en un proyecto externo** (no vive en este repo).
+> Esta nota es para quien configure esa pipeline.
+
+Como este es un **superproyecto con submódulos**, para que el runner haga checkout de los 8 módulos
+en sus commits fijados, la configuración de CI debe incluir (a nivel de pipeline o de job):
+
+```yaml
+variables:
+  GIT_SUBMODULE_STRATEGY: recursive     # clona los 8 submódulos en el commit fijado
+  GIT_SUBMODULE_FORCE_HTTPS: "true"     # usa el CI_JOB_TOKEN sobre el HTTPS interno
+  # GIT_SUBMODULE_DEPTH: 1              # opcional: acelera el checkout
+```
+
+Además, como las URLs de los submódulos son **relativas** (`../<repo>.git`) y apuntan a los forks
+hermanos del grupo `istac/e-capturaGeo`, el **CI job token** del proyecto que ejecute la pipeline
+debe estar autorizado a leer este meta-repo y cada fork: en `e-capturaGeo` **y** en los 8 forks,
+*Settings → CI/CD → Job token permissions (allowlist)* → añadir el proyecto de CI externo.
+
+Sin esas dos cosas, el runner clona el meta-repo pero deja los submódulos vacíos, o falla al
+autenticar contra los forks.
+
+---
+
 ## Resolución de problemas (resumen)
 
 | Síntoma | Causa / arreglo |
