@@ -104,19 +104,59 @@ semilla) generan su `.adiff`.
 
 | Qué | Dónde | Acceso |
 |---|---|---|
-| OSM (web + API + iD) | http://localhost | usuario **`admin`** / **`CustomOSM2026`** |
+| OSM (web + API + iD) | http://localhost | login **CAS** (SSO) — ver [Autenticación CAS](#autenticación-cas-oidc) |
 | Editor iD | http://localhost/edit | |
-| OSMCha (revisión) | http://localhost:8000 | login vía OSM (OAuth) |
+| OSMCha (revisión) | http://localhost:8000 | login **CAS** vía OSM (solo roles ADMINISTRADOR/TECNICO_PRODUCCION) |
 | Mapa antes/después (adiff) | http://localhost:8083 | `/changesets/<id>.adiff` |
 | Feeds internos | http://localhost:8082 (changesets) · http://localhost:8084 (por minuto) | |
 
 > Son los valores del entorno local por defecto; URLs/puertos se parametrizan en `deploy.env.<entorno>`.
+> El usuario `admin` (creado en el primer arranque) sigue existiendo para registrar las apps OAuth,
+> pero con CAS activo **no** puede entrar por web (login solo-CAS); su recuperación es vía consola Rails.
 
 **Prueba de humo:**
-1. Entra en http://localhost como `admin` / `CustomOSM2026`.
+1. Entra en http://localhost con un usuario CAS que tenga el rol `CAPTURA_GEO#GESTOR`,
+   `#TECNICO_PRODUCCION` o `#ADMINISTRADOR`.
 2. En http://localhost/edit (iD), crea o mueve un nodo y pulsa **Upload**.
-3. En http://localhost:8000 (OSMCha) el changeset aparece en la lista; al abrirlo se ve el mapa
-   **antes/después**.
+3. En http://localhost:8000 (OSMCha), con un usuario `TECNICO_PRODUCCION` o `ADMINISTRADOR`, el
+   changeset aparece en la lista; al abrirlo se ve el mapa **antes/después**.
+
+---
+
+## Autenticación CAS (OIDC)
+
+El acceso a OSM y OSMCha se delega en el **CAS corporativo** (Apereo, modo OpenID Connect).
+
+- **El OSM es el único cliente CAS.** Registra el proveedor OpenID Connect `cas` y, en el primer
+  login, **autoaprovisiona** la cuenta OSM. OSMCha **no cambia su flujo**: sigue autenticando vía
+  OAuth2 contra el OSM (token y comentado de changesets intactos), de modo que su login queda
+  igualmente detrás del CAS.
+- **Control de acceso por el claim `acl`.** El token del CAS trae una lista `acl` de cadenas
+  `CAPTURA_GEO#<ROL>`. Un usuario sin **ningún** rol para `CAPTURA_GEO` recibe **error de login**.
+- **Mapeo de roles** (parametrizable en `deploy.env`):
+
+  | Rol CAS (`acl`) | Rol OSM | OSM | OSMCha |
+  |---|---|---|---|
+  | `ADMINISTRADOR` | `administrator` + `moderator` | admin total | staff + superuser |
+  | `TECNICO_PRODUCCION` | `moderator` | editor de mapa | acceso revisor |
+  | `GESTOR` | (ninguno) | editor de mapa | **sin acceso** |
+  | (sin `CAPTURA_GEO`) | — | **login denegado** | **login denegado** |
+
+**Configuración** (en `deploy.env.<entorno>`, ver `deploy.env.example`): `CAS_OIDC_ISSUER`,
+`CAS_OIDC_CLIENT_ID`, `CAS_OIDC_CLIENT_SECRET`, `CAS_OIDC_REDIRECT_URI`, `CAS_OIDC_SCOPE`,
+`CAS_APP_CODE`, `CAS_ACL_CLAIM`, `CAS_ROLE_{ADMIN,OSMCHA,MAPPER}` y, para OSMCha,
+`OSMCHA_ACCESS_OSM_ROLES` / `OSMCHA_ADMIN_OSM_ROLE`.
+
+**En el CAS** hay que registrar el cliente (`CAS_OIDC_CLIENT_ID`) con
+`redirect_uri = ${OSM_PUBLIC_URL}/auth/cas/callback`, liberar los scopes `openid profile groups` y
+asegurar que el claim `acl` se incluye. (Al ir OSMCha vía OSM, no necesita su propio redirect en el CAS.)
+
+> **Reconstrucción obligatoria:** los cambios viven en el `Gemfile` y en `start.sh` del `web`, así que
+> tras pinchar estos submódulos hay que **`bash up.sh local --build`** (regenera el tarball de código y
+> resuelve la nueva gema `omniauth_openid_connect`).
+
+**Desactivar CAS (dev local sin CAS):** deja `CAS_OIDC_ISSUER=` vacío (el OSM vuelve al login por
+contraseña) y `OSMCHA_ACCESS_OSM_ROLES=` vacío (OSMCha desactiva el gate de roles).
 
 ---
 
@@ -238,4 +278,7 @@ autenticar contra los forks.
 | Login OSM da **422 (CSRF)** | `OPENSTREETMAP_memcache_servers` debe ser `memcache:11211` (las sesiones no persisten si está vacío). |
 | Home OSM **500** (`scopes for nil`) | uids/secret OAuth incorrectos; fija los reales (`OSM_ID_KEY`/`OSM_WEB_CLIENT_ID`/`OSM_WEB_KEY`) en `deploy.env.<entorno>`. |
 | Login OSMCha **401** | el override de `django` reescribe `api.openstreetmap.org` → `OSM_INTERNAL_URL` con sed (requiere `user: root`). |
+| Login OSM con CAS pero **sin botón CAS** / sigue pidiendo contraseña | `CAS_OIDC_ISSUER` no llegó al contenedor; revisa `deploy.env`, re-renderiza con `up.sh` y **reconstruye** (`--build`, el `Gemfile`/`start.sh` cambiaron). |
+| Login CAS → **"Acceso denegado: tu cuenta no tiene ningún rol"** | el `acl` del CAS no trae ningún `CAPTURA_GEO#<ROL>`; revisa el release del claim y los roles del usuario en el CAS. |
+| OSMCha → **403 "not authorized"** con usuario válido | es un `GESTOR` (sin `moderator`/`administrator`): por diseño no accede a OSMCha. Para revisar necesita `TECNICO_PRODUCCION` o `ADMINISTRADOR`. |
 | `cgimap` no responde tras reiniciar `db` | reiniciar `cgimap`. |

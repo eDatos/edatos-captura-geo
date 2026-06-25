@@ -60,9 +60,9 @@ you need them) live inside each submodule and run with their own tooling (e.g. R
 
 | What | Where | Access |
 |---|---|---|
-| OSM (web + API + iD) | http://localhost | user `admin` / password from `ADMIN_PASSWORD` (`CustomOSM2026`) |
+| OSM (web + API + iD) | http://localhost | CAS login (SSO) — see "Authentication via CAS" |
 | iD editor | http://localhost/edit | |
-| OSMCha | http://localhost:8000 | login via OSM (OAuth) |
+| OSMCha | http://localhost:8000 | CAS login through OSM (roles ADMINISTRADOR/TECNICO_PRODUCCION) |
 | Augmented diffs | http://localhost:8083 | `/changesets/<id>.adiff` |
 | Internal feeds | :8082 (changesets) · :8084 (minutely) | |
 
@@ -138,6 +138,33 @@ URLs in the `social_core` backend to point them at `OSM_SERVER_URL` (that is why
 `user: root`). **On a real domain with HTTPS, `OSM_INTERNAL_URL == OSM_PUBLIC_URL`** and this split
 disappears (see the header of `deploy.env.example`).
 
+## Authentication via CAS (OIDC) — EDATOS-5806
+
+Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Connect mode).
+
+- **OSM is the only CAS client.** `openstreetmap-website` registers an OpenID Connect provider named
+  `cas` (`config/initializers/omniauth.rb`, gem `omniauth_openid_connect`) and **auto-provisions** the
+  OSM account on first login in `UsersController#auth_success`. OSMCha is **unchanged**: it keeps
+  authenticating via OAuth2 against the OSM (token + changeset comment-back intact), so its login is
+  also behind CAS by delegation.
+- **Access control via the `acl` claim.** The CAS token carries an `acl` list of `CAPTURA_GEO#<ROLE>`
+  strings. No `CAPTURA_GEO` role ⇒ login is rejected (in OSM's `auth_success`).
+- **CAS → OSM role mapping** (then OSMCha derives its access from the OSM role):
+  `ADMINISTRADOR` → OSM `administrator`+`moderator` (OSMCha staff+superuser); `TECNICO_PRODUCCION` →
+  OSM `moderator` (OSMCha reviewer); `GESTOR` → no OSM role (map editing only, **no** OSMCha).
+- **Where the config lives.** All CAS params are parametrizable from `deploy.env` (`CAS_OIDC_*`,
+  `CAS_APP_CODE`, `CAS_ACL_CLAIM`, `CAS_ROLE_*`, and OSMCha's `OSMCHA_ACCESS_OSM_ROLES` /
+  `OSMCHA_ADMIN_OSM_ROLE`). `osm-seed/images/web/start.sh` renders the CAS block into
+  `config/settings.local.yml`; the provider is registered only when `cas_oidc_issuer` is present.
+  OSMCha's gate lives in `osmchadjango/users/utils.py` (`enforce_osm_access`, `apply_osm_admin_role`)
+  wired into `SOCIAL_AUTH_PIPELINE`.
+- **Rebuild required.** Changing `Gemfile` or `start.sh` means `up.sh local --build` (the web tarball
+  is regenerated and `bundle install` resolves the new gem at build time). To **disable** CAS for
+  local dev: leave `CAS_OIDC_ISSUER` empty (OSM falls back to password login) and
+  `OSMCHA_ACCESS_OSM_ROLES` empty (OSMCha role gate off).
+- **CAS side:** register the client with `redirect_uri = ${OSM_PUBLIC_URL}/auth/cas/callback`, release
+  scopes `openid profile groups` and the `acl` claim.
+
 ## Working with submodules (evolutivos)
 
 The code lives in the submodule; the meta-repo only moves the pointer. The development branch of all
@@ -178,6 +205,9 @@ to regenerate the tarballs.
 | OSM login → 422 (CSRF) | `OPENSTREETMAP_memcache_servers` must be `memcache:11211` (without it sessions do not persist). |
 | OSM home → 500 (`scopes for nil`) | wrong OAuth uids/secret; set the real ones in `deploy.env.<environment>` (`OSM_ID_KEY`, `OSM_WEB_CLIENT_ID`, `OSM_WEB_KEY`). |
 | OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
+| No CAS button / still asking for password | `CAS_OIDC_ISSUER` did not reach the `web` container; check `deploy.env`, re-render with `up.sh`, and **rebuild** (`--build`) since `Gemfile`/`start.sh` changed. |
+| CAS login → "Access denied: your account has no role" | the CAS `acl` has no `CAPTURA_GEO#<ROLE>`; check the claim release and the user's roles in CAS. |
+| OSMCha → 403 with a valid user | a `GESTOR` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_PRODUCCION`/`ADMINISTRADOR`. |
 | `cgimap` not responding after restarting `db` | restart `cgimap`. |
 
 > The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment
