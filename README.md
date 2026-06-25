@@ -1,8 +1,9 @@
-# Custom-OSM — OpenStreetMap privado + OSMCha (ISTAC / e-capturaGeo)
+# e-capturaGeo — OpenStreetMap privado + OSMCha (ISTAC)
 
-Meta-repositorio (superproyecto git) del montaje **Custom-OSM**: un OpenStreetMap privado con el
+Meta-repositorio (superproyecto git) del proyecto **e-capturaGeo**: un OpenStreetMap privado con el
 editor **iD** integrado y la consola de revisión de cambios **OSMCha** (con mapa antes/después).
-Todo se levanta con **Docker Compose** en dos grupos de contenedores que trabajan juntos:
+Todo se levanta con **Docker Compose** en dos grupos de contenedores —los proyectos Compose
+`custom-osm` y `osmcha`, nombres internos definidos en `up.sh`— que trabajan juntos:
 
 - **`custom-osm`** — el OSM privado: editar el mapa con iD y alimentar el feed que consume OSMCha.
 - **`osmcha`** — la consola de revisión de changesets, con augmented diffs (antes/después).
@@ -10,10 +11,6 @@ Todo se levanta con **Docker Compose** en dos grupos de contenedores que trabaja
 Este repo **no copia el código** de los componentes: cada subcarpeta es un **submódulo** fijado a un
 commit concreto de su fork (ver [Submódulos y forks](#submódulos-y-forks)). Clonarlo con
 `--recurse-submodules` reproduce el montaje completo en un estado coherente y versionado.
-
-> Documentación en profundidad (arquitectura, pines de versión, gotchas): `ENTORNO-LOCAL.md`,
-> `ENTORNO-LOCAL-SIMPLIFICADO.md` e `INFORME-DESPLIEGUE-OSM-iD-OSMCha.md`, en el workspace ISTAC
-> (carpeta `04-git/`, junto a este repo). No forman parte del meta-repo.
 
 ---
 
@@ -151,8 +148,7 @@ bash bootstrap-adiff.sh prod
 
 Para un dominio real: `OSM_INTERNAL_URL = OSM_PUBLIC_URL`, `SERVER_PROTOCOL=https`,
 `OAUTHLIB_INSECURE_TRANSPORT=0`, y **regenerar las apps OAuth** en ese OSM (las `*_KEY`/`*_SECRET`
-son por-instancia). Cabecera de `deploy.env.example` y `ENTORNO-LOCAL.md` §"Parametrización por
-entorno" tienen el detalle.
+son por-instancia). El detalle está en la cabecera de `deploy.env.example`.
 
 ---
 
@@ -162,20 +158,23 @@ Los 8 componentes son forks ISTAC alojados en el GitLab interno (grupo
 [`istac/e-capturaGeo`](https://git.arte-consultores.com/istac/e-capturaGeo)), enlazados aquí como
 submódulos. Cada clon tiene `origin` = fork GitLab y `upstream` = repo oficial de GitHub.
 
-| Submódulo | Rama de trabajo | Upstream |
+| Submódulo | Commit upstream base | Upstream |
 |---|---|---|
-| openstreetmap-website | develop | openstreetmap/openstreetmap-website |
-| iD | develop (tag v2.41.0) | openstreetmap/iD |
-| openstreetmap-cgimap | develop | zerebubuth/openstreetmap-cgimap |
-| osm-seed | EDATOS-5784-Montaje_inicial_OSM | developmentseed/osm-seed |
-| osmcha | develop | OSMCha/osmcha |
-| osmcha-django | EDATOS-5784-Montaje_inicial_OSM | OSMCha/osmcha-django |
-| osmcha-frontend | develop | OSMCha/osmcha-frontend |
-| osmx-adiff-builder | EDATOS-5784-Montaje_inicial_OSM | OSMCha/osmx-adiff-builder |
+| openstreetmap-website | `137ed39c` | openstreetmap/openstreetmap-website |
+| iD | `9cfc2359` (tag v2.41.0) | openstreetmap/iD |
+| openstreetmap-cgimap | `01e33669` | zerebubuth/openstreetmap-cgimap |
+| osm-seed | `07680419` | developmentseed/osm-seed |
+| osmcha | `293c4ce1` | OSMCha/osmcha |
+| osmcha-django | `65c42102` | OSMCha/osmcha-django |
+| osmcha-frontend | `ccca4398` | OSMCha/osmcha-frontend |
+| osmx-adiff-builder | `9159ce94` | OSMCha/osmx-adiff-builder |
 
-- **`develop`** = commit base del estudio. **`EDATOS-5784-Montaje_inicial_OSM`** = `develop` +
-  cambios propios Custom-OSM (solo en `osm-seed`, `osmcha-django`, `osmx-adiff-builder`).
-- Commits exactos fijados: `git submodule status` (o `.gitmodules`).
+La rama de desarrollo de todos los forks es **`develop`**.
+
+- La columna **Commit upstream base** es el commit de `develop` del que partimos. En la mayoría
+  coincide con el commit fijado por el meta-repo; en `osm-seed`, `osmcha-django` y
+  `osmx-adiff-builder` el meta-repo fija un commit posterior (base + cambios propios).
+- Commits exactos fijados en el meta-repo: `git submodule status` (o `.gitmodules`).
 
 ### Desarrollar un evolutivo
 
@@ -183,24 +182,24 @@ El código vive en el submódulo; el meta-repo solo mueve el puntero. Un cambio 
 
 ```bash
 cd <modulo>                          # tras clonar queda en detached HEAD
-git checkout <rama-de-trabajo>       # develop o EDATOS-5784-Montaje_inicial_OSM
+git checkout develop
 # ...editar, commit...
-git push origin <rama>
+git push origin develop
 cd .. && git add <modulo> && git commit -m "<modulo> -> <sha>" && git push
 ```
 
 Un evolutivo multi-módulo = ramas en cada submódulo afectado + un único commit en el meta-repo que
 avanza todos los punteros (el MR del meta-repo "ata" los MRs de cada módulo).
 
-- Avanzar un módulo al último de su rama: `git submodule update --remote --merge <modulo>` y
-  commitear el nuevo puntero.
+- Avanzar un módulo a su última versión publicada: `git submodule update --remote --merge <modulo>`
+  y commitear el nuevo puntero.
 - Config recomendada (una vez): `git config --global submodule.recurse true` y
   `git config --global push.recurseSubmodules on-demand`.
 
 ### Clonar sin submódulos (alternativa)
 
 Los scripts `clone-repos.cmd` (Windows) / `clone-repos.sh` (Linux/macOS/WSL) clonan cada fork por
-separado en el **tip de su rama** (no en el commit fijado por el meta-repo) y fijan `upstream` =
+separado (no necesariamente en el commit exacto fijado por el meta-repo) y fijan `upstream` =
 GitHub. Útil si no quieres el superproyecto; para un montaje reproducible usa el clonado con
 submódulos del paso 1.
 
@@ -240,5 +239,3 @@ autenticar contra los forks.
 | Home OSM **500** (`scopes for nil`) | uids/secret OAuth incorrectos; fija los reales (`OSM_ID_KEY`/`OSM_WEB_CLIENT_ID`/`OSM_WEB_KEY`) en `deploy.env.<entorno>`. |
 | Login OSMCha **401** | el override de `django` reescribe `api.openstreetmap.org` → `OSM_INTERNAL_URL` con sed (requiere `user: root`). |
 | `cgimap` no responde tras reiniciar `db` | reiniciar `cgimap`. |
-
-Detalle completo de gotchas y pines de versión en `ENTORNO-LOCAL.md` (carpeta `04-git/`).

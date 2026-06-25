@@ -13,7 +13,7 @@
 [submodule "osm-seed"]
 	path = osm-seed
 	url = ../osm-seed.git
-	branch = EDATOS-5784-Montaje_inicial_OSM
+	branch = develop
 [submodule "osmcha"]
 	path = osmcha
 	url = ../osmcha.git
@@ -21,7 +21,7 @@
 [submodule "osmcha-django"]
 	path = osmcha-django
 	url = ../osmcha-django.git
-	branch = EDATOS-5784-Montaje_inicial_OSM
+	branch = develop
 [submodule "osmcha-frontend"]
 	path = osmcha-frontend
 	url = ../osmcha-frontend.git
@@ -29,4 +29,4 @@
 [submodule "osmx-adiff-builder"]
 	path = osmx-adiff-builder
 	url = ../osmx-adiff-builder.git
-	branch = EDATOS-5784-Montaje_inicial_OSM
+	branch = develop
