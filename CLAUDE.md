@@ -1,0 +1,192 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+> Language convention: documentation, code, and comments in this project are written in **English**.
+> **Commit messages may be in Spanish** (ISTAC / ARTE Consultores team). Keep this convention when
+> writing docs, comments, and script output.
+
+## What this repository is
+
+Meta-repository (**git superproject**) of the **e-capturaGeo** project: a private OpenStreetMap with
+the **iD** editor and the **OSMCha** review console (before/after map via augmented diffs). It is
+brought up with Docker Compose as **two groups** of cooperating containers:
+
+- **`custom-osm`** (Compose project) — the private OSM: web + Rails API, CGImap, the apidb database,
+  the iD editor, and the replication pipeline that feeds OSMCha. Lives in `osm-seed/`.
+- **`osmcha`** (Compose project) — the changeset review console. Lives in `osmcha-django/`.
+
+**Key architectural point:** this repo **does not contain the code** of the components. Each
+top-level subfolder (`iD`, `openstreetmap-website`, `openstreetmap-cgimap`, `osm-seed`, `osmcha`,
+`osmcha-django`, `osmcha-frontend`, `osmx-adiff-builder`) is a **git submodule** pinned to a specific
+commit of its ISTAC fork. The application code lives in the submodules; this meta-repo provides
+**orchestration only**: scripts (`up.sh`, `down.sh`, `bootstrap-adiff.sh`), per-environment config
+(`deploy.env.*`), and the override/template files that adapt each submodule without touching its
+upstream.
+
+## Commands
+
+Everything runs from the **repo root** with `bash` (the `.sh` files are LF; on Windows use Git Bash).
+
+```bash
+# First boot: regenerate code tarballs from the local clones and rebuild images
+bash up.sh local --build
+
+# Subsequent boots (no code changes)
+bash up.sh                  # equivalent to: up.sh local
+
+# Other environment (reads deploy.env.prod)
+bash up.sh prod
+
+# Seed the augmented-diff pipeline — ONCE per deployment (and after 'down -v').
+# Requires the custom-osm stack already up. It is idempotent.
+bash bootstrap-adiff.sh local
+
+# Stop (data preserved in named volumes)
+bash down.sh
+# Stop and DELETE volumes (forces re-seeding adiffs afterwards)
+bash down.sh -v
+
+# Container status of each group
+cd osm-seed      && docker compose -p custom-osm -f compose/web.yml    -f compose/override.local.yml ps
+cd osmcha-django && docker compose -p osmcha      -f docker-compose.yml -f override.local.yml         ps
+```
+
+There is no test suite or linter at the meta-repo level: it is deployment infrastructure. Tests (if
+you need them) live inside each submodule and run with their own tooling (e.g. Rails in
+`openstreetmap-website`, Django in `osmcha-django`).
+
+### Default local environment access
+
+| What | Where | Access |
+|---|---|---|
+| OSM (web + API + iD) | http://localhost | user `admin` / password from `ADMIN_PASSWORD` (`CustomOSM2026`) |
+| iD editor | http://localhost/edit | |
+| OSMCha | http://localhost:8000 | login via OSM (OAuth) |
+| Augmented diffs | http://localhost:8083 | `/changesets/<id>.adiff` |
+| Internal feeds | :8082 (changesets) · :8084 (minutely) | |
+
+## How configuration fits together (read this before touching anything environment-related)
+
+The **single source of truth** for all environment-specific config (URLs, ports, credentials, OAuth
+keys) is a single `deploy.env.<environment>` file at the root. It is *gitignored*; only the
+`deploy.env.example` template is versioned. Flow run by `up.sh`:
+
+1. `source deploy.env.<environment>` (or `deploy.env` without a suffix).
+2. **Renders** the `.dev.*` templates → real `.env*` files that the compose files read, substituting
+   `${VAR}` with the values from `deploy.env`. Templates: `osm-seed/envs/.dev.web`,
+   `osm-seed/envs/.dev.db`, `osmcha-django/.dev.osmcha`. The generated `.env*` files are **not edited
+   by hand** (the next `up.sh` overwrites them); edit the `.dev.*` template or the `deploy.env`.
+3. Passes `deploy.env` as `--env-file` to `docker compose` (interpolates the ports in the overrides).
+
+So, to change a port, a URL, or a credential you **edit `deploy.env.<environment>`**, never the
+compose files or the generated `.env*`.
+
+## Inviolable principle: do not modify upstream
+
+The submodules are forks of external projects; the goal is to be able to rebase onto upstream. Every
+adaptation to the Custom-OSM environment is done **without editing upstream files**, via three
+mechanisms:
+
+- **`override.local.yml`** in each group (`osm-seed/compose/override.local.yml`,
+  `osmcha-django/override.local.yml`), applied as a second `-f` on top of the base compose.
+- **`!override`** from Compose to *replace* (not merge) lists — used to substitute the hardcoded
+  ports and volume lists from the base compose.
+- **`.dev.*` templates** (not upstream) rendered into the `.env*` files.
+
+If you need a behavior change in a component, first try to achieve it from the
+override / entrypoint / env. Modifying the submodule's code is an **evolutivo** (see below) and only
+for changes that cannot be parameterized.
+
+### Why named volumes (not bind-mounts)
+
+The project is usually cloned on a network/mapped drive, and Docker Desktop **cannot bind-mount from
+network paths**. That is why the overrides reassign **all** persistent storage to Docker-managed
+*named volumes* (they live inside the Docker VM). In `osm-seed/compose/override.local.yml` the
+volumes with the same `target` **replace** the `../data/*` ones from the base compose; in
+`osmcha-django/override.local.yml` the `.:/app` code bind-mount is removed (the `/app` baked into the
+image is used instead).
+
+## The augmented-diff pipeline (data flow)
+
+This is the least obvious part of the architecture — all of these services are defined in
+`osm-seed/compose/override.local.yml` and share data through named volumes:
+
+1. **`db`** (PostgreSQL apidb) runs with `wal_level=logical` (prerequisite for minutely replication).
+2. **`changeset-replication`** reads the apidb and produces the changeset feed (`state.yaml` +
+   `.osm.gz`); **`replication-web`** (nginx) serves it on `:8082`.
+3. **`replication-job`** (osmdbt) reads Postgres logical replication and produces the **minutely**
+   feed (`state.txt` with `sequenceNumber=` + `.osc.gz`); **`minute-web`** serves it on `:8084`.
+4. **`adiff-builder`** (`osmx-adiff-builder`) consumes the minutely feed, maintains an OSMExpress
+   mirror (`/mnt/osmx/planet.osmx`), generates a split-adiff per changeset with `osmx-rs`, merges
+   them (`merge_adiffs.py` / `merge.mk`), and writes the final `.adiff` files.
+5. **`adiff-web`** serves the `.adiff` files (gzip + CORS) on `:8083`, which is the
+   `OSMCHA_ADIFF_SERVICE_URL` that OSMCha consumes to draw the before/after map.
+
+`bootstrap-adiff.sh` seeds (1) the initial `state.txt` of the minutely feed and (2) the
+`planet.osmx` mirror by dumping the apidb to PBF and pinning its `sequenceNumber`. **Only changesets
+created after the seed generate `.adiff`.** In OSMCha, **`fetcher`** (a loop in the
+`osmcha-django` override) calls `fetch_latest` every 60 s to ingest the changesets from the `:8082`
+feed.
+
+### How OSMCha reaches the OSM (browser/container split)
+
+Locally, `osmcha-django` needs to reach the OSM both server-to-server (OAuth token) and from the
+browser (authorize). That forces `OSM_INTERNAL_URL=http://host.docker.internal`, distinct from
+`OSM_PUBLIC_URL`. The `django` override rewrites with `sed` the hardcoded `api.openstreetmap.org`
+URLs in the `social_core` backend to point them at `OSM_SERVER_URL` (that is why that service runs as
+`user: root`). **On a real domain with HTTPS, `OSM_INTERNAL_URL == OSM_PUBLIC_URL`** and this split
+disappears (see the header of `deploy.env.example`).
+
+## Working with submodules (evolutivos)
+
+The code lives in the submodule; the meta-repo only moves the pointer. The development branch of all
+forks is **`develop`**. After cloning, each submodule is in *detached HEAD*. A code change is **two
+commits**:
+
+```bash
+cd <module>                          # e.g. openstreetmap-website
+git checkout develop                 # leave detached HEAD
+# ...edit, commit...
+git push origin develop              # origin = internal GitLab fork
+cd .. && git add <module> && git commit -m "<module> -> <sha>" && git push   # advance the pointer
+```
+
+- A multi-module evolutivo = branches in each affected submodule + **a single commit** in the
+  meta-repo that advances all the pointers.
+- Advance a module to its latest published version: `git submodule update --remote --merge <module>`
+  and commit the new pointer.
+- Each submodule has `origin` = internal GitLab fork (`git.arte-consultores.com`, group
+  `istac/e-capturaGeo`) and `upstream` = official GitHub repo. The URLs in `.gitmodules` are
+  **relative** (`../<repo>.git`).
+- Recommended config (once): `git config --global submodule.recurse true` and
+  `git config --global push.recurseSubmodules on-demand`.
+
+## Building images from the local clones
+
+`up.sh --build` runs `osm-seed/compose/build-local-src.sh`, which generates the code tarballs
+(`git archive HEAD`) of `openstreetmap-website` and `openstreetmap-cgimap` from **the local clones**
+(no network, no GitHub) so that `web` and `cgimap` are built with the forks' code. If you change the
+pinned commit of those two submodules, you **must** re-run `up.sh --build` (or `build-local-src.sh`)
+to regenerate the tarballs.
+
+## Known gotchas
+
+| Symptom | Cause / fix |
+|---|---|
+| `web` in a restart loop after suspending the machine | Stale Apache PID file; already fixed in `images/web/start.sh`. Workaround: `up.sh` + recreate `web`. |
+| OSM login → 422 (CSRF) | `OPENSTREETMAP_memcache_servers` must be `memcache:11211` (without it sessions do not persist). |
+| OSM home → 500 (`scopes for nil`) | wrong OAuth uids/secret; set the real ones in `deploy.env.<environment>` (`OSM_ID_KEY`, `OSM_WEB_CLIENT_ID`, `OSM_WEB_KEY`). |
+| OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
+| `cgimap` not responding after restarting `db` | restart `cgimap`. |
+
+> The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment
+> you must register them in the OSM's `/oauth2/applications` and put their real uid/secret here.
+
+## CI
+
+The `.gitlab-ci.yml` **lives in an external project**, not in this repo. For the runner to check out
+the 8 submodules at their pinned commits, the pipeline needs `GIT_SUBMODULE_STRATEGY: recursive` and
+`GIT_SUBMODULE_FORCE_HTTPS: "true"`, and the CI job token must be authorized to read this meta-repo
+**and** each of the 8 forks (allowlist in *Settings → CI/CD → Job token permissions*). Detail in the
+"Integración continua" section of `README.md`.
