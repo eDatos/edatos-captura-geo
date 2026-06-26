@@ -281,4 +281,6 @@ autenticar contra los forks.
 | Login OSM con CAS pero **sin botón CAS** / sigue pidiendo contraseña | `CAS_OIDC_ISSUER` no llegó al contenedor; revisa `deploy.env`, re-renderiza con `up.sh` y **reconstruye** (`--build`, el `Gemfile`/`start.sh` cambiaron). |
 | Login CAS → **"Acceso denegado: tu cuenta no tiene ningún rol"** | el `acl` del CAS no trae ningún `CAPTURA_GEO#<ROL>`; revisa el release del claim y los roles del usuario en el CAS. |
 | OSMCha → **403 "not authorized"** con usuario válido | es un `TECNICO_PRODUCCION` (sin `moderator`/`administrator`): por diseño no accede a OSMCha. Para revisar necesita `TECNICO_DIFUSION` o `ADMINISTRADOR`. |
+| OSMCha **502 Bad Gateway** en `/api/...` tras `--build` | el nginx del frontend cacheó la IP vieja del contenedor `django` (recreado por el build). `up.sh --build` ya reinicia el frontend; si pasa, `docker restart osmcha-frontend-1`. |
+| `adiff-builder` en **bucle de reinicio** (`$'\r'`, `syntax error`) | scripts con CRLF por `git core.autocrlf=true` (Windows). El Dockerfile ya normaliza a LF; recomendable `git config --global core.autocrlf input` y reclonar/renormalizar. |
 | `cgimap` no responde tras reiniciar `db` | reiniciar `cgimap`. |

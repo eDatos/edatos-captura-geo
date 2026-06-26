@@ -65,6 +65,14 @@ echo "[up] levantando custom-osm..."
 echo "[up] levantando osmcha..."
 ( cd "$HERE/osmcha-django" && "${OSMCHA[@]}" "${UP_ARGS[@]}" )
 
+# El nginx del frontend de osmcha resuelve la IP del contenedor 'django' al arrancar y la cachea.
+# Con --build, el contenedor django se recrea (nueva IP) pero el frontend no, así que se queda con la
+# IP vieja y /api responde 502. Forzamos que el frontend vuelva a resolver. (EDATOS-5806)
+if [ "$DO_BUILD" -eq 1 ]; then
+  echo "[up] refrescando el frontend de osmcha (re-resolver 'django')..."
+  ( cd "$HERE/osmcha-django" && "${OSMCHA[@]}" restart frontend >/dev/null 2>&1 || true )
+fi
+
 cat <<EOF
 
 [up] Listo (entorno: ${ENVF##*/}).

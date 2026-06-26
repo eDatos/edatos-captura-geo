@@ -156,8 +156,11 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
   `CAS_APP_CODE`, `CAS_ACL_CLAIM`, `CAS_ROLE_*`, and OSMCha's `OSMCHA_ACCESS_OSM_ROLES` /
   `OSMCHA_ADMIN_OSM_ROLE`). `osm-seed/images/web/start.sh` renders the CAS block into
   `config/settings.local.yml`; the provider is registered only when `cas_oidc_issuer` is present.
-  OSMCha's gate lives in `osmchadjango/users/utils.py` (`enforce_osm_access`, `apply_osm_admin_role`)
-  wired into `SOCIAL_AUTH_PIPELINE`.
+  OSMCha's gate lives in `SocialAuthAPIView.get_user_token` (`osmcha-django`): the social_core OSM
+  backend's `user_data` drops the `roles`, so it fetches them from `/api/0.6/user/details.json` with
+  the access token (`fetch_osm_roles`) and applies `osm_access_allowed` / `osm_is_admin`
+  (`osmchadjango/users/utils.py`). The OAuth **authorize** redirect targets `OSM_BROWSER_URL` (public,
+  browser-reachable) while the server-side **token** exchange keeps `OSM_SERVER_URL` (internal).
 - **Rebuild required.** Changing `Gemfile` or `start.sh` means `up.sh local --build` (the web tarball
   is regenerated and `bundle install` resolves the new gem at build time). To **disable** CAS for
   local dev: leave `CAS_OIDC_ISSUER` empty (OSM falls back to password login) and
@@ -208,6 +211,8 @@ to regenerate the tarballs.
 | No CAS button / still asking for password | `CAS_OIDC_ISSUER` did not reach the `web` container; check `deploy.env`, re-render with `up.sh`, and **rebuild** (`--build`) since `Gemfile`/`start.sh` changed. |
 | CAS login → "Access denied: your account has no role" | the CAS `acl` has no `CAPTURA_GEO#<ROLE>`; check the claim release and the user's roles in CAS. |
 | OSMCha → 403 with a valid user | a `TECNICO_PRODUCCION` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_DIFUSION`/`ADMINISTRADOR`. |
+| OSMCha → 502 on `/api/...` after `--build` | the frontend nginx cached the old `django` container IP (recreated by the build). `up.sh --build` restarts the frontend; otherwise `docker restart osmcha-frontend-1`. |
+| `adiff-builder` restart loop (`$'\r'`, `syntax error`) | scripts checked out with CRLF (`git core.autocrlf=true` on Windows). The image Dockerfile normalizes to LF; prefer `git config --global core.autocrlf input`. |
 | `cgimap` not responding after restarting `db` | restart `cgimap`. |
 
 > The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment
