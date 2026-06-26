@@ -182,6 +182,38 @@ git push origin develop              # origin = internal GitLab fork
 cd .. && git add <module> && git commit -m "<module> -> <sha>" && git push   # advance the pointer
 ```
 
+### Commit message convention
+
+Every commit — in submodules and in the meta-repo — follows this format:
+
+```
+EDATOS-XXXX: descripción breve en una línea
+
+EDATOS-XXXX-Nombre_de_la_rama
+    > Change 1
+    > Change 2
+    > ...
+    > Change N
+```
+
+- **Subject line:** `EDATOS-XXXX: <what changed>` — imperative, single line, ≤ 72 chars.
+- **Body:** the branch name (`GIT_BRANCH_NAME`) as a header, followed by one `> Change` line per
+  logical change. Each line describes *what* changed and *why* if non-obvious. Co-author tags
+  (`Co-Authored-By:`) go after the last `> Change` line, separated by a blank line.
+
+Example (submodule commit):
+
+```
+EDATOS-5806: conservar el referer en login solo-CAS (retorno al authorize de OSMCha)
+
+EDATOS-5806-Integrar_cas_OSM_y_OSMCha
+    > Re-añadir el campo oculto #referer en la rama solo-CAS de sessions/new
+    > El botón CAS lo leía de auth_providers.js; sin él el OSM redirigía a home tras el login
+    > Validado: login OSMCha sin sesión OSM -> CAS -> vuelve al authorize de OSMCha
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+```
+
 - A multi-module evolutivo = branches in each affected submodule + **a single commit** in the
   meta-repo that advances all the pointers.
 - Advance a module to its latest published version: `git submodule update --remote --merge <module>`
