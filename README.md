@@ -106,7 +106,7 @@ semilla) generan su `.adiff`.
 |---|---|---|
 | OSM (web + API + iD) | http://localhost | login **CAS** (SSO) — ver [Autenticación CAS](#autenticación-cas-oidc) |
 | Editor iD | http://localhost/edit | |
-| OSMCha (revisión) | http://localhost:8000 | login **CAS** vía OSM (solo roles ADMINISTRADOR/TECNICO_PRODUCCION) |
+| OSMCha (revisión) | http://localhost:8000 | login **CAS** vía OSM (solo roles ADMINISTRADOR/TECNICO_DIFUSION) |
 | Mapa antes/después (adiff) | http://localhost:8083 | `/changesets/<id>.adiff` |
 | Feeds internos | http://localhost:8082 (changesets) · http://localhost:8084 (por minuto) | |
 
@@ -115,10 +115,10 @@ semilla) generan su `.adiff`.
 > pero con CAS activo **no** puede entrar por web (login solo-CAS); su recuperación es vía consola Rails.
 
 **Prueba de humo:**
-1. Entra en http://localhost con un usuario CAS que tenga el rol `CAPTURA_GEO#GESTOR`,
-   `#TECNICO_PRODUCCION` o `#ADMINISTRADOR`.
+1. Entra en http://localhost con un usuario CAS que tenga el rol `CAPTURA_GEO#TECNICO_PRODUCCION`,
+   `#TECNICO_DIFUSION` o `#ADMINISTRADOR`.
 2. En http://localhost/edit (iD), crea o mueve un nodo y pulsa **Upload**.
-3. En http://localhost:8000 (OSMCha), con un usuario `TECNICO_PRODUCCION` o `ADMINISTRADOR`, el
+3. En http://localhost:8000 (OSMCha), con un usuario `TECNICO_DIFUSION` o `ADMINISTRADOR`, el
    changeset aparece en la lista; al abrirlo se ve el mapa **antes/después**.
 
 ---
@@ -138,8 +138,8 @@ El acceso a OSM y OSMCha se delega en el **CAS corporativo** (Apereo, modo OpenI
   | Rol CAS (`acl`) | Rol OSM | OSM | OSMCha |
   |---|---|---|---|
   | `ADMINISTRADOR` | `administrator` + `moderator` | admin total | staff + superuser |
-  | `TECNICO_PRODUCCION` | `moderator` | editor de mapa | acceso revisor |
-  | `GESTOR` | (ninguno) | editor de mapa | **sin acceso** |
+  | `TECNICO_DIFUSION` | `moderator` | editor de mapa | acceso revisor |
+  | `TECNICO_PRODUCCION` | (ninguno) | editor de mapa | **sin acceso** |
   | (sin `CAPTURA_GEO`) | — | **login denegado** | **login denegado** |
 
 **Configuración** (en `deploy.env.<entorno>`, ver `deploy.env.example`): `CAS_OIDC_ISSUER`,
@@ -280,5 +280,5 @@ autenticar contra los forks.
 | Login OSMCha **401** | el override de `django` reescribe `api.openstreetmap.org` → `OSM_INTERNAL_URL` con sed (requiere `user: root`). |
 | Login OSM con CAS pero **sin botón CAS** / sigue pidiendo contraseña | `CAS_OIDC_ISSUER` no llegó al contenedor; revisa `deploy.env`, re-renderiza con `up.sh` y **reconstruye** (`--build`, el `Gemfile`/`start.sh` cambiaron). |
 | Login CAS → **"Acceso denegado: tu cuenta no tiene ningún rol"** | el `acl` del CAS no trae ningún `CAPTURA_GEO#<ROL>`; revisa el release del claim y los roles del usuario en el CAS. |
-| OSMCha → **403 "not authorized"** con usuario válido | es un `GESTOR` (sin `moderator`/`administrator`): por diseño no accede a OSMCha. Para revisar necesita `TECNICO_PRODUCCION` o `ADMINISTRADOR`. |
+| OSMCha → **403 "not authorized"** con usuario válido | es un `TECNICO_PRODUCCION` (sin `moderator`/`administrator`): por diseño no accede a OSMCha. Para revisar necesita `TECNICO_DIFUSION` o `ADMINISTRADOR`. |
 | `cgimap` no responde tras reiniciar `db` | reiniciar `cgimap`. |

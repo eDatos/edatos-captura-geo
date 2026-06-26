@@ -62,7 +62,7 @@ you need them) live inside each submodule and run with their own tooling (e.g. R
 |---|---|---|
 | OSM (web + API + iD) | http://localhost | CAS login (SSO) — see "Authentication via CAS" |
 | iD editor | http://localhost/edit | |
-| OSMCha | http://localhost:8000 | CAS login through OSM (roles ADMINISTRADOR/TECNICO_PRODUCCION) |
+| OSMCha | http://localhost:8000 | CAS login through OSM (roles ADMINISTRADOR/TECNICO_DIFUSION) |
 | Augmented diffs | http://localhost:8083 | `/changesets/<id>.adiff` |
 | Internal feeds | :8082 (changesets) · :8084 (minutely) | |
 
@@ -150,8 +150,8 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
 - **Access control via the `acl` claim.** The CAS token carries an `acl` list of `CAPTURA_GEO#<ROLE>`
   strings. No `CAPTURA_GEO` role ⇒ login is rejected (in OSM's `auth_success`).
 - **CAS → OSM role mapping** (then OSMCha derives its access from the OSM role):
-  `ADMINISTRADOR` → OSM `administrator`+`moderator` (OSMCha staff+superuser); `TECNICO_PRODUCCION` →
-  OSM `moderator` (OSMCha reviewer); `GESTOR` → no OSM role (map editing only, **no** OSMCha).
+  `ADMINISTRADOR` → OSM `administrator`+`moderator` (OSMCha staff+superuser); `TECNICO_DIFUSION` →
+  OSM `moderator` (OSMCha reviewer); `TECNICO_PRODUCCION` → no OSM role (map editing only, **no** OSMCha).
 - **Where the config lives.** All CAS params are parametrizable from `deploy.env` (`CAS_OIDC_*`,
   `CAS_APP_CODE`, `CAS_ACL_CLAIM`, `CAS_ROLE_*`, and OSMCha's `OSMCHA_ACCESS_OSM_ROLES` /
   `OSMCHA_ADMIN_OSM_ROLE`). `osm-seed/images/web/start.sh` renders the CAS block into
@@ -207,7 +207,7 @@ to regenerate the tarballs.
 | OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
 | No CAS button / still asking for password | `CAS_OIDC_ISSUER` did not reach the `web` container; check `deploy.env`, re-render with `up.sh`, and **rebuild** (`--build`) since `Gemfile`/`start.sh` changed. |
 | CAS login → "Access denied: your account has no role" | the CAS `acl` has no `CAPTURA_GEO#<ROLE>`; check the claim release and the user's roles in CAS. |
-| OSMCha → 403 with a valid user | a `GESTOR` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_PRODUCCION`/`ADMINISTRADOR`. |
+| OSMCha → 403 with a valid user | a `TECNICO_PRODUCCION` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_DIFUSION`/`ADMINISTRADOR`. |
 | `cgimap` not responding after restarting `db` | restart `cgimap`. |
 
 > The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment
