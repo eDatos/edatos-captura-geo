@@ -29,7 +29,7 @@ upstream.
 Everything runs from the **repo root** with `bash` (the `.sh` files are LF; on Windows use Git Bash).
 
 ```bash
-# First boot: regenerate code tarballs from the local clones and rebuild images
+# First boot: build the images from the submodules' current code
 bash up.sh local --build
 
 # Subsequent boots (no code changes)
@@ -161,10 +161,9 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
   the access token (`fetch_osm_roles`) and applies `osm_access_allowed` / `osm_is_admin`
   (`osmchadjango/users/utils.py`). The OAuth **authorize** redirect targets `OSM_BROWSER_URL` (public,
   browser-reachable) while the server-side **token** exchange keeps `OSM_SERVER_URL` (internal).
-- **Rebuild required.** Changing `Gemfile` or `start.sh` means `up.sh local --build` (the web tarball
-  is regenerated and `bundle install` resolves the new gem at build time). To **disable** CAS for
-  local dev: leave `CAS_OIDC_ISSUER` empty (OSM falls back to password login) and
-  `OSMCHA_ACCESS_OSM_ROLES` empty (OSMCha role gate off).
+- **Rebuild required.** Changing `Gemfile` or `start.sh` means `up.sh local --build` (`bundle install`
+  resolves the new gem at build time). To **disable** CAS for local dev: leave `CAS_OIDC_ISSUER`
+  empty (OSM falls back to password login) and `OSMCHA_ACCESS_OSM_ROLES` empty (OSMCha role gate off).
 - **CAS side:** register the client with `redirect_uri = ${OSM_PUBLIC_URL}/auth/cas/callback`, release
   scopes `openid profile groups` and the `acl` claim.
 
@@ -221,11 +220,24 @@ EDATOS-5806-Integrar_cas_OSM_y_OSMCha
 
 ## Building images from the local clones
 
-`up.sh --build` runs `osm-seed/compose/build-local-src.sh`, which generates the code tarballs
-(`git archive HEAD`) of `openstreetmap-website` and `openstreetmap-cgimap` from **the local clones**
-(no network, no GitHub) so that `web` and `cgimap` are built with the forks' code. If you change the
-pinned commit of those two submodules, you **must** re-run `up.sh --build` (or `build-local-src.sh`)
-to regenerate the tarballs.
+`web` and `cgimap` build directly from the local submodule clones: the Docker build **context** is
+the submodule's own working tree (`osm-seed/compose/web.yml` → `context: ../../openstreetmap-website`;
+`osm-seed/compose/override.local.yml` → `context: ../../openstreetmap-cgimap`), the same approach
+already used for `osmcha-django`/`osmcha-frontend`/`osmx-adiff-builder`. Neither submodule ships a
+Dockerfile suited to this stack, so the `Dockerfile` itself still lives in `osm-seed/images/web` and
+`osm-seed/images/cgimap` and is referenced from outside its own build context via the compose
+`dockerfile:` path (`../osm-seed/images/<web|cgimap>/Dockerfile`, relative to the new `context:`).
+
+A build always picks up **whatever is currently checked out** in the submodule, including uncommitted
+edits — no need to commit just to test a change with `up.sh --build`. The evolutivo itself is only
+"done" once it's committed + pushed and the meta-repo pointer is advanced (see "Working with
+submodules" above).
+
+`openstreetmap-website` ships its own `.gitattributes` (`eol=lf`), so its working tree is always LF
+regardless of the local `core.autocrlf`. `openstreetmap-cgimap` does not, so on Windows with the
+default `core.autocrlf=true` it can check out CRLF — the same bug class already seen with
+`osmx-adiff-builder` (see Known gotchas). Fix once per clone: `git -C openstreetmap-cgimap config
+core.autocrlf false`.
 
 ## Known gotchas
 
@@ -240,6 +252,7 @@ to regenerate the tarballs.
 | OSMCha → 403 with a valid user | a `TECNICO_PRODUCCION` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_DIFUSION`/`ADMINISTRADOR`. |
 | OSMCha → 502 on `/api/...` after `--build` | the frontend nginx cached the old `django` container IP (recreated by the build). `up.sh --build` restarts the frontend; otherwise `docker restart osmcha-frontend-1`. |
 | `adiff-builder` restart loop (`$'\r'`, `syntax error`) | scripts checked out with CRLF (`git core.autocrlf=true` on Windows). The image Dockerfile normalizes to LF; prefer `git config --global core.autocrlf input`. |
+| `cgimap` build fails / odd runtime errors after touching its source | `openstreetmap-cgimap` ships no `.gitattributes`, so on Windows it can check out CRLF like `adiff-builder` did. Fix once: `git -C openstreetmap-cgimap config core.autocrlf false`. |
 | `cgimap` not responding after restarting `db` | restart `cgimap`. |
 
 > The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment

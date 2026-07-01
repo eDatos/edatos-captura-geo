@@ -4,7 +4,7 @@
 #
 #   ./up.sh                # usa deploy.env.local (o deploy.env si no hay sufijo)
 #   ./up.sh prod           # usa deploy.env.prod
-#   ./up.sh local --build  # regenera tars de código y reconstruye imágenes
+#   ./up.sh local --build  # reconstruye imágenes con el código actual de los submódulos
 #
 # No modifica ningún fichero upstream: los puertos se sobreescriben con !override en los
 # override.local.yml propios y se interpolan vía --env-file.
@@ -55,8 +55,6 @@ OSMCHA=(docker compose --env-file "$ENVF" -p osmcha    -f docker-compose.yml -f 
 
 UP_ARGS=(up -d)
 if [ "$DO_BUILD" -eq 1 ]; then
-  echo "[up] build-local-src: regenerando tars de web/cgimap desde los clones locales..."
-  bash "$HERE/osm-seed/compose/build-local-src.sh"
   UP_ARGS=(up -d --build)
 fi
 
