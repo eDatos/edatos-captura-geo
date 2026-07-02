@@ -239,6 +239,22 @@ EDATOS-5806-Integrar_cas_OSM_y_OSMCha
 - Recommended config (once): `git config --global submodule.recurse true` and
   `git config --global push.recurseSubmodules on-demand`.
 
+### Comment convention (evolutivo markers)
+
+Every comment we add to mark a Custom-OSM change (an *evolutivo*) begins with `EDATOS-XXXX:` — the
+task that introduced the change (e.g. `# EDATOS-5806: single logout via the CAS global logout`). This
+is the single accepted form: do **not** use the old `Custom-OSM (EDATOS-XXXX):` prefix nor any bare
+`Custom-OSM …` label (the whole repo is Custom-OSM; only the task number carries signal).
+
+- **First line only.** In a multi-line comment, only the first line carries the `EDATOS-XXXX:`
+  prefix; continuation lines stay as-is.
+- **Standalone comments.** The marker goes on standalone comment lines (block or section header), not
+  on inline trailing annotations after code, and not on decorative `####`/`---` dividers.
+- **Upstream files.** In files modified from upstream, the marker goes **only** on the lines we add,
+  so our changes stand out for rebasing; never prefix upstream's own comments.
+- **Attribution stays.** Keep any third-party license/attribution (e.g. `Adapted from … (CC0).`); the
+  `EDATOS-XXXX:` prefix replaces only the `Custom-OSM …` organisational label, not the attribution.
+
 ## Building images from the local clones
 
 `web` and `cgimap` build directly from the local submodule clones: the Docker build **context** is
