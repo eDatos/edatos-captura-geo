@@ -161,11 +161,32 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
   the access token (`fetch_osm_roles`) and applies `osm_access_allowed` / `osm_is_admin`
   (`osmchadjango/users/utils.py`). The OAuth **authorize** redirect targets `OSM_BROWSER_URL` (public,
   browser-reachable) while the server-side **token** exchange keeps `OSM_SERVER_URL` (internal).
+- **Single logout (SLO).** Logout must terminate the **CAS** SSO session, not just the local one;
+  otherwise the next login silently re-authenticates the previous user. When CAS is enabled, OSM's
+  `/logout` (`SessionsController#destroy`) clears the local session and redirects the browser to the
+  **CAS global (CAS-protocol) logout** — `<issuer without the trailing /oidc>/logout?service=<OSM home>`
+  (e.g. `${CAS base}/logout`) — which destroys the CAS SSO ticket (TGT). The URL is **derived from
+  `CAS_OIDC_ISSUER`** (`cas_logout_url` in `sessions_controller.rb`), so no extra config var. In CAS
+  mode `/logout` acts on **GET too** (not only POST) so OSMCha can cascade. OSMCha's frontend
+  `handleLogout` (`navbar_sidebar.tsx`, `user.tsx`) clears its token and then navigates to
+  `${osmUrl}/logout` (`config/constants.ts:osmLogoutUrl`, derived from `OSMCHA_OSM_URL`), so OSMCha
+  logout kills the OSM session **and** the CAS session in one cascade. With CAS disabled, the upstream
+  password-logout behaviour is untouched (so an OSMCha logout in that dev-only mode lands on OSM's
+  plain logout-confirmation page).
+  - **Why not OIDC `end_session` (`/oidc/oidcLogout`)?** It was tried first (RP-initiated logout with
+    `id_token_hint` + `post_logout_redirect_uri`, resolved via OIDC discovery). In this Apereo CAS the
+    browser reached `oidcLogout` with a **valid `id_token_hint`** but the CAS **did not destroy the SSO
+    session** (it redirected back and the next login was still silent). The CAS-protocol global
+    `/logout` destroys the TGT reliably, hence the switch. If the CAS is later configured so OIDC
+    `end_session` terminates SSO, this can be reverted to the standard RP-initiated logout.
 - **Rebuild required.** Changing `Gemfile` or `start.sh` means `up.sh local --build` (`bundle install`
   resolves the new gem at build time). To **disable** CAS for local dev: leave `CAS_OIDC_ISSUER`
   empty (OSM falls back to password login) and `OSMCHA_ACCESS_OSM_ROLES` empty (OSMCha role gate off).
 - **CAS side:** register the client with `redirect_uri = ${OSM_PUBLIC_URL}/auth/cas/callback`, release
-  scopes `openid profile groups` and the `acl` claim.
+  scopes `openid profile groups` and the `acl` claim. For the post-logout **return** to OSM, the CAS
+  must allow the global-logout `service` redirect (`follow-service-redirects` + `${OSM_PUBLIC_URL}/`
+  as an authorized service); if it is not, the CAS still logs out but shows its own logout page
+  instead of returning to OSM (the SSO session is terminated either way, which is the goal).
 
 ## Working with submodules (evolutivos)
 
@@ -249,6 +270,7 @@ core.autocrlf false`.
 | OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
 | No CAS button / still asking for password | `CAS_OIDC_ISSUER` did not reach the `web` container; check `deploy.env`, re-render with `up.sh`, and **rebuild** (`--build`) since `Gemfile`/`start.sh` changed. |
 | CAS login → "Access denied: your account has no role" | the CAS `acl` has no `CAPTURA_GEO#<ROLE>`; check the claim release and the user's roles in CAS. |
+| After logout, next login re-enters as the previous user (no prompt) | CAS SSO session (TGT) not terminated. OSM redirects logout to the CAS **global** `/logout` (derived from `CAS_OIDC_ISSUER`); confirm that derived URL is the real CAS logout. Note: the OIDC `end_session`/`oidcLogout` did **not** kill the SSO in this Apereo CAS even with a valid `id_token_hint` — that's why the global logout is used. See "Single logout (SLO)". |
 | OSMCha → 403 with a valid user | a `TECNICO_PRODUCCION` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_DIFUSION`/`ADMINISTRADOR`. |
 | OSMCha → 502 on `/api/...` after `--build` | the frontend nginx cached the old `django` container IP (recreated by the build). `up.sh --build` restarts the frontend; otherwise `docker restart osmcha-frontend-1`. |
 | `adiff-builder` restart loop (`$'\r'`, `syntax error`) | scripts checked out with CRLF (`git core.autocrlf=true` on Windows). The image Dockerfile normalizes to LF; prefer `git config --global core.autocrlf input`. |
