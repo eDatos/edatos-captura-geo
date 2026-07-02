@@ -82,6 +82,18 @@ keys) is a single `deploy.env.<environment>` file at the root. It is *gitignored
 So, to change a port, a URL, or a credential you **edit `deploy.env.<environment>`**, never the
 compose files or the generated `.env*`.
 
+### Default map view (`DEFAULT_MAP_*`)
+
+The map view shown when OSM is opened without a `#map=zoom/lat/lon` hash, a saved `_osm_location`
+cookie, a user home, or an IP-derived `OSM.location` is set by `DEFAULT_MAP_LAT` / `DEFAULT_MAP_LON` /
+`DEFAULT_MAP_ZOOM` in `deploy.env` (region default: Gran Canaria, i.e. the equivalent of
+`map=9/28.500/-15.800`; leave empty to keep the upstream London default). Unlike a plain `settings.yml`
+value, this is **not** read from the precompiled `osm.js.erb` asset (assets are baked at image build
+under `RAILS_ENV=production`); instead `osm-seed/images/web/start.sh` renders the value into
+`config/settings.local.yml` and it is served at **request time** via `application_data` →
+`OSM.defaultLocation` (consumed as the last fallback in `OSM.mapParams`). Consequence: after the initial
+`--build`, changing the values only needs `up.sh <env>` (recreates `web`), **no rebuild**.
+
 ## Inviolable principle: do not modify upstream
 
 The submodules are forks of external projects; the goal is to be able to rebase onto upstream. Every
