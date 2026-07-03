@@ -29,7 +29,7 @@ upstream.
 Everything runs from the **repo root** with `bash` (the `.sh` files are LF; on Windows use Git Bash).
 
 ```bash
-# First boot: regenerate code tarballs from the local clones and rebuild images
+# First boot: build the images from the submodules' current code
 bash up.sh local --build
 
 # Subsequent boots (no code changes)
@@ -60,11 +60,15 @@ you need them) live inside each submodule and run with their own tooling (e.g. R
 
 | What | Where | Access |
 |---|---|---|
-| OSM (web + API + iD) | http://localhost | CAS login (SSO) — see "Authentication via CAS" |
-| iD editor | http://localhost/edit | |
+| OSM (web + API + iD) | http://localhost:8088 | CAS login (SSO) — see "Authentication via CAS" |
+| iD editor | http://localhost:8088/edit | |
 | OSMCha | http://localhost:8000 | CAS login through OSM (roles ADMINISTRADOR/TECNICO_DIFUSION) |
 | Augmented diffs | http://localhost:8083 | `/changesets/<id>.adiff` |
 | Internal feeds | :8082 (changesets) · :8084 (minutely) | |
+
+> The OSM web host port is set by `WEB_PORT` in `deploy.env` (local default: **8088**; the upstream
+> default is 80). When you change it, `OSM_PUBLIC_URL` **and** `OSM_INTERNAL_URL` must carry that same
+> port — OSMCha reaches the OSM through the host-published port (see "How OSMCha reaches the OSM").
 
 ## How configuration fits together (read this before touching anything environment-related)
 
@@ -81,6 +85,18 @@ keys) is a single `deploy.env.<environment>` file at the root. It is *gitignored
 
 So, to change a port, a URL, or a credential you **edit `deploy.env.<environment>`**, never the
 compose files or the generated `.env*`.
+
+### Default map view (`DEFAULT_MAP_*`)
+
+The map view shown when OSM is opened without a `#map=zoom/lat/lon` hash, a saved `_osm_location`
+cookie, a user home, or an IP-derived `OSM.location` is set by `DEFAULT_MAP_LAT` / `DEFAULT_MAP_LON` /
+`DEFAULT_MAP_ZOOM` in `deploy.env` (region default: Gran Canaria, i.e. the equivalent of
+`map=9/28.500/-15.800`; leave empty to keep the upstream London default). Unlike a plain `settings.yml`
+value, this is **not** read from the precompiled `osm.js.erb` asset (assets are baked at image build
+under `RAILS_ENV=production`); instead `osm-seed/images/web/start.sh` renders the value into
+`config/settings.local.yml` and it is served at **request time** via `application_data` →
+`OSM.defaultLocation` (consumed as the last fallback in `OSM.mapParams`). Consequence: after the initial
+`--build`, changing the values only needs `up.sh <env>` (recreates `web`), **no rebuild**.
 
 ## Inviolable principle: do not modify upstream
 
@@ -132,10 +148,11 @@ feed.
 ### How OSMCha reaches the OSM (browser/container split)
 
 Locally, `osmcha-django` needs to reach the OSM both server-to-server (OAuth token) and from the
-browser (authorize). That forces `OSM_INTERNAL_URL=http://host.docker.internal`, distinct from
-`OSM_PUBLIC_URL`. The `django` override rewrites with `sed` the hardcoded `api.openstreetmap.org`
-URLs in the `social_core` backend to point them at `OSM_SERVER_URL` (that is why that service runs as
-`user: root`). **On a real domain with HTTPS, `OSM_INTERNAL_URL == OSM_PUBLIC_URL`** and this split
+browser (authorize). That forces `OSM_INTERNAL_URL=http://host.docker.internal:8088`, distinct from
+`OSM_PUBLIC_URL` (both carry the host-published `WEB_PORT`, since OSMCha reaches the OSM through it,
+so the internal URL must include that port). The `django` override rewrites with `sed` the hardcoded
+`api.openstreetmap.org` URLs in the `social_core` backend to point them at `OSM_SERVER_URL` (that is
+why that service runs as `user: root`). **On a real domain with HTTPS, `OSM_INTERNAL_URL == OSM_PUBLIC_URL`** and this split
 disappears (see the header of `deploy.env.example`).
 
 ## Authentication via CAS (OIDC) — EDATOS-5806
@@ -161,12 +178,32 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
   the access token (`fetch_osm_roles`) and applies `osm_access_allowed` / `osm_is_admin`
   (`osmchadjango/users/utils.py`). The OAuth **authorize** redirect targets `OSM_BROWSER_URL` (public,
   browser-reachable) while the server-side **token** exchange keeps `OSM_SERVER_URL` (internal).
-- **Rebuild required.** Changing `Gemfile` or `start.sh` means `up.sh local --build` (the web tarball
-  is regenerated and `bundle install` resolves the new gem at build time). To **disable** CAS for
-  local dev: leave `CAS_OIDC_ISSUER` empty (OSM falls back to password login) and
-  `OSMCHA_ACCESS_OSM_ROLES` empty (OSMCha role gate off).
+- **Single logout (SLO).** Logout must terminate the **CAS** SSO session, not just the local one;
+  otherwise the next login silently re-authenticates the previous user. When CAS is enabled, OSM's
+  `/logout` (`SessionsController#destroy`) clears the local session and redirects the browser to the
+  **CAS global (CAS-protocol) logout** — `<issuer without the trailing /oidc>/logout?service=<OSM home>`
+  (e.g. `${CAS base}/logout`) — which destroys the CAS SSO ticket (TGT). The URL is **derived from
+  `CAS_OIDC_ISSUER`** (`cas_logout_url` in `sessions_controller.rb`), so no extra config var. In CAS
+  mode `/logout` acts on **GET too** (not only POST) so OSMCha can cascade. OSMCha's frontend
+  `handleLogout` (`navbar_sidebar.tsx`, `user.tsx`) clears its token and then navigates to
+  `${osmUrl}/logout` (`config/constants.ts:osmLogoutUrl`, derived from `OSMCHA_OSM_URL`), so OSMCha
+  logout kills the OSM session **and** the CAS session in one cascade. With CAS disabled, the upstream
+  password-logout behaviour is untouched (so an OSMCha logout in that dev-only mode lands on OSM's
+  plain logout-confirmation page).
+  - **Why not OIDC `end_session` (`/oidc/oidcLogout`)?** It was tried first (RP-initiated logout with
+    `id_token_hint` + `post_logout_redirect_uri`, resolved via OIDC discovery). In this Apereo CAS the
+    browser reached `oidcLogout` with a **valid `id_token_hint`** but the CAS **did not destroy the SSO
+    session** (it redirected back and the next login was still silent). The CAS-protocol global
+    `/logout` destroys the TGT reliably, hence the switch. If the CAS is later configured so OIDC
+    `end_session` terminates SSO, this can be reverted to the standard RP-initiated logout.
+- **Rebuild required.** Changing `Gemfile` or `start.sh` means `up.sh local --build` (`bundle install`
+  resolves the new gem at build time). To **disable** CAS for local dev: leave `CAS_OIDC_ISSUER`
+  empty (OSM falls back to password login) and `OSMCHA_ACCESS_OSM_ROLES` empty (OSMCha role gate off).
 - **CAS side:** register the client with `redirect_uri = ${OSM_PUBLIC_URL}/auth/cas/callback`, release
-  scopes `openid profile groups` and the `acl` claim.
+  scopes `openid profile groups` and the `acl` claim. For the post-logout **return** to OSM, the CAS
+  must allow the global-logout `service` redirect (`follow-service-redirects` + `${OSM_PUBLIC_URL}/`
+  as an authorized service); if it is not, the CAS still logs out but shows its own logout page
+  instead of returning to OSM (the SSO session is terminated either way, which is the goal).
 
 ## Working with submodules (evolutivos)
 
@@ -219,13 +256,42 @@ EDATOS-5806-Integrar_cas_OSM_y_OSMCha
 - Recommended config (once): `git config --global submodule.recurse true` and
   `git config --global push.recurseSubmodules on-demand`.
 
+### Comment convention (evolutivo markers)
+
+Every comment we add to mark a Custom-OSM change (an *evolutivo*) begins with `EDATOS-XXXX:` — the
+task that introduced the change (e.g. `# EDATOS-5806: single logout via the CAS global logout`). This
+is the single accepted form: do **not** use the old `Custom-OSM (EDATOS-XXXX):` prefix nor any bare
+`Custom-OSM …` label (the whole repo is Custom-OSM; only the task number carries signal).
+
+- **First line only.** In a multi-line comment, only the first line carries the `EDATOS-XXXX:`
+  prefix; continuation lines stay as-is.
+- **Standalone comments.** The marker goes on standalone comment lines (block or section header), not
+  on inline trailing annotations after code, and not on decorative `####`/`---` dividers.
+- **Upstream files.** In files modified from upstream, the marker goes **only** on the lines we add,
+  so our changes stand out for rebasing; never prefix upstream's own comments.
+- **Attribution stays.** Keep any third-party license/attribution (e.g. `Adapted from … (CC0).`); the
+  `EDATOS-XXXX:` prefix replaces only the `Custom-OSM …` organisational label, not the attribution.
+
 ## Building images from the local clones
 
-`up.sh --build` runs `osm-seed/compose/build-local-src.sh`, which generates the code tarballs
-(`git archive HEAD`) of `openstreetmap-website` and `openstreetmap-cgimap` from **the local clones**
-(no network, no GitHub) so that `web` and `cgimap` are built with the forks' code. If you change the
-pinned commit of those two submodules, you **must** re-run `up.sh --build` (or `build-local-src.sh`)
-to regenerate the tarballs.
+`web` and `cgimap` build directly from the local submodule clones: the Docker build **context** is
+the submodule's own working tree (`osm-seed/compose/web.yml` → `context: ../../openstreetmap-website`;
+`osm-seed/compose/override.local.yml` → `context: ../../openstreetmap-cgimap`), the same approach
+already used for `osmcha-django`/`osmcha-frontend`/`osmx-adiff-builder`. Neither submodule ships a
+Dockerfile suited to this stack, so the `Dockerfile` itself still lives in `osm-seed/images/web` and
+`osm-seed/images/cgimap` and is referenced from outside its own build context via the compose
+`dockerfile:` path (`../osm-seed/images/<web|cgimap>/Dockerfile`, relative to the new `context:`).
+
+A build always picks up **whatever is currently checked out** in the submodule, including uncommitted
+edits — no need to commit just to test a change with `up.sh --build`. The evolutivo itself is only
+"done" once it's committed + pushed and the meta-repo pointer is advanced (see "Working with
+submodules" above).
+
+`openstreetmap-website` ships its own `.gitattributes` (`eol=lf`), so its working tree is always LF
+regardless of the local `core.autocrlf`. `openstreetmap-cgimap` does not, so on Windows with the
+default `core.autocrlf=true` it can check out CRLF — the same bug class already seen with
+`osmx-adiff-builder` (see Known gotchas). Fix once per clone: `git -C openstreetmap-cgimap config
+core.autocrlf false`.
 
 ## Known gotchas
 
@@ -237,9 +303,11 @@ to regenerate the tarballs.
 | OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
 | No CAS button / still asking for password | `CAS_OIDC_ISSUER` did not reach the `web` container; check `deploy.env`, re-render with `up.sh`, and **rebuild** (`--build`) since `Gemfile`/`start.sh` changed. |
 | CAS login → "Access denied: your account has no role" | the CAS `acl` has no `CAPTURA_GEO#<ROLE>`; check the claim release and the user's roles in CAS. |
+| After logout, next login re-enters as the previous user (no prompt) | CAS SSO session (TGT) not terminated. OSM redirects logout to the CAS **global** `/logout` (derived from `CAS_OIDC_ISSUER`); confirm that derived URL is the real CAS logout. Note: the OIDC `end_session`/`oidcLogout` did **not** kill the SSO in this Apereo CAS even with a valid `id_token_hint` — that's why the global logout is used. See "Single logout (SLO)". |
 | OSMCha → 403 with a valid user | a `TECNICO_PRODUCCION` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_DIFUSION`/`ADMINISTRADOR`. |
 | OSMCha → 502 on `/api/...` after `--build` | the frontend nginx cached the old `django` container IP (recreated by the build). `up.sh --build` restarts the frontend; otherwise `docker restart osmcha-frontend-1`. |
 | `adiff-builder` restart loop (`$'\r'`, `syntax error`) | scripts checked out with CRLF (`git core.autocrlf=true` on Windows). The image Dockerfile normalizes to LF; prefer `git config --global core.autocrlf input`. |
+| `cgimap` build fails / odd runtime errors after touching its source | `openstreetmap-cgimap` ships no `.gitattributes`, so on Windows it can check out CRLF like `adiff-builder` did. Fix once: `git -C openstreetmap-cgimap config core.autocrlf false`. |
 | `cgimap` not responding after restarting `db` | restart `cgimap`. |
 
 > The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment

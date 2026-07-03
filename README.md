@@ -77,10 +77,10 @@ bash up.sh local --build
 `up.sh local --build`:
 1. hace `source` de `deploy.env.local`,
 2. renderiza las plantillas `.dev.*` a los `.env*` reales que leen los compose,
-3. ejecuta `osm-seed/compose/build-local-src.sh` (genera los `*-src.tar` de `web` y `cgimap` desde
-   los clones locales, sin depender de GitHub),
-4. levanta **ambos** grupos con `docker compose ... up -d --build`,
-5. imprime las URLs al terminar.
+3. levanta **ambos** grupos con `docker compose ... up -d --build` — `web` y `cgimap` compilan
+   directamente desde el working tree de sus submódulos (`openstreetmap-website`,
+   `openstreetmap-cgimap`), igual que `osmcha-django`/`osmcha-frontend`/`osmx-adiff-builder`,
+4. imprime las URLs al terminar.
 
 En arranques posteriores (sin cambios de código) basta `bash up.sh` (sin `--build`).
 
