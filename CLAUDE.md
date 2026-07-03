@@ -60,11 +60,15 @@ you need them) live inside each submodule and run with their own tooling (e.g. R
 
 | What | Where | Access |
 |---|---|---|
-| OSM (web + API + iD) | http://localhost | CAS login (SSO) — see "Authentication via CAS" |
-| iD editor | http://localhost/edit | |
+| OSM (web + API + iD) | http://localhost:8088 | CAS login (SSO) — see "Authentication via CAS" |
+| iD editor | http://localhost:8088/edit | |
 | OSMCha | http://localhost:8000 | CAS login through OSM (roles ADMINISTRADOR/TECNICO_DIFUSION) |
 | Augmented diffs | http://localhost:8083 | `/changesets/<id>.adiff` |
 | Internal feeds | :8082 (changesets) · :8084 (minutely) | |
+
+> The OSM web host port is set by `WEB_PORT` in `deploy.env` (local default: **8088**; the upstream
+> default is 80). When you change it, `OSM_PUBLIC_URL` **and** `OSM_INTERNAL_URL` must carry that same
+> port — OSMCha reaches the OSM through the host-published port (see "How OSMCha reaches the OSM").
 
 ## How configuration fits together (read this before touching anything environment-related)
 
@@ -144,10 +148,11 @@ feed.
 ### How OSMCha reaches the OSM (browser/container split)
 
 Locally, `osmcha-django` needs to reach the OSM both server-to-server (OAuth token) and from the
-browser (authorize). That forces `OSM_INTERNAL_URL=http://host.docker.internal`, distinct from
-`OSM_PUBLIC_URL`. The `django` override rewrites with `sed` the hardcoded `api.openstreetmap.org`
-URLs in the `social_core` backend to point them at `OSM_SERVER_URL` (that is why that service runs as
-`user: root`). **On a real domain with HTTPS, `OSM_INTERNAL_URL == OSM_PUBLIC_URL`** and this split
+browser (authorize). That forces `OSM_INTERNAL_URL=http://host.docker.internal:8088`, distinct from
+`OSM_PUBLIC_URL` (both carry the host-published `WEB_PORT`, since OSMCha reaches the OSM through it,
+so the internal URL must include that port). The `django` override rewrites with `sed` the hardcoded
+`api.openstreetmap.org` URLs in the `social_core` backend to point them at `OSM_SERVER_URL` (that is
+why that service runs as `user: root`). **On a real domain with HTTPS, `OSM_INTERNAL_URL == OSM_PUBLIC_URL`** and this split
 disappears (see the header of `deploy.env.example`).
 
 ## Authentication via CAS (OIDC) — EDATOS-5806
