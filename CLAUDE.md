@@ -38,6 +38,9 @@ bash up.sh                  # equivalent to: up.sh local
 # Other environment (reads deploy.env.prod)
 bash up.sh prod
 
+# Frontend hot-reload: same web in RAILS_ENV=development, edit HTML/CSS live (see "Frontend hot-reload")
+bash up.sh local --dev
+
 # Seed the augmented-diff pipeline — ONCE per deployment (and after 'down -v').
 # Requires the custom-osm stack already up. It is idempotent.
 bash bootstrap-adiff.sh local
@@ -69,6 +72,35 @@ you need them) live inside each submodule and run with their own tooling (e.g. R
 > The OSM web host port is set by `WEB_PORT` in `deploy.env` (local default: **8088**; the upstream
 > default is 80). When you change it, `OSM_PUBLIC_URL` **and** `OSM_INTERNAL_URL` must carry that same
 > port — OSMCha reaches the OSM through the host-published port (see "How OSMCha reaches the OSM").
+
+### Frontend hot-reload (development mode, `up.sh --dev`)
+
+`up.sh <env> --dev` runs the **same `web` service** in `RAILS_ENV=development` (`rails server` instead
+of Apache/Passenger) and bind-mounts the host code, so HTML/CSS edits show up on a browser reload with
+**no rebuild**. Everything else is identical to production — same `WEB_PORT` (8088), CAS login, and
+DB/memcache — because the dev branch of `osm-seed/images/web/start.sh` reuses the same
+`setup_env_vars()`. Toggle: `up.sh local --dev` ↔ `up.sh local` (the flag just adds
+`osm-seed/compose/override.dev.yml` as a 3rd `-f`; without it the command is unchanged).
+
+- **What reloads:** `openstreetmap-website/app/views` (ERB, re-read per request) and
+  `app/assets/stylesheets` (SCSS, recompiled on demand by `dartsass-sprockets`). Both are bind-mounted
+  **granularly** (not the whole `app/`) so baked-in artifacts under `app/assets/javascripts` (i18n
+  exports) are not shadowed; add mounts in `override.dev.yml` to also hot-edit JS/helpers.
+- **Applies with no rebuild:** `override.dev.yml` also mounts the edited `start.sh` over the baked one.
+  A later `--build` bakes it in (the mount is then redundant but harmless). One exception: the image
+  must ship `git` (the `:development` gem group — `overcommit`/`danger` — runs it at load time), which
+  the web Dockerfile now installs, so the **first** switch to dev needs a one-time `up.sh local --dev --build`.
+- **Caveats:** no Apache ⇒ no fcgi-proxy to CGImap, so `/api/0.6/map` is served by Rails (slower on
+  heavy map loads; irrelevant for HTML/CSS); assets compile on demand — the dev initializer forces
+  `resolve_assets_with = [:environment]` so sprockets-rails resolves asset URLs through the live
+  Sprockets environment (compiling the bind-mounted sources) instead of the build's frozen digested
+  manifest (its default `[:manifest, :environment]` serves the baked files, so `.scss`/`.js` edits never
+  show; first load per asset slower); Rails 8 host
+  authorization is cleared in dev via a runtime-only initializer (`config.hosts.clear`) so OSMCha can
+  still reach the OSM at `host.docker.internal`.
+- **Needs the repo on local disk** for the bind-mount. On the usual Windows setup the folder is at a
+  physical `C:\…` path (the `W:` drive is a local `subst`, not a network share), so bind-mounts work and
+  the network-drive caveat under "Why named volumes" does not apply there.
 
 ## How configuration fits together (read this before touching anything environment-related)
 
@@ -309,6 +341,7 @@ core.autocrlf false`.
 | `adiff-builder` restart loop (`$'\r'`, `syntax error`) | scripts checked out with CRLF (`git core.autocrlf=true` on Windows). The image Dockerfile normalizes to LF; prefer `git config --global core.autocrlf input`. |
 | `cgimap` build fails / odd runtime errors after touching its source | `openstreetmap-cgimap` ships no `.gitattributes`, so on Windows it can check out CRLF like `adiff-builder` did. Fix once: `git -C openstreetmap-cgimap config core.autocrlf false`. |
 | `cgimap` not responding after restarting `db` | restart `cgimap`. |
+| `db:migrate` aborts on `enable_extension("postgis")`, or dev → 500 `PendingMigrationError` | the apidb image must ship PostGIS (the OSM code now has a postgis migration); installed in `images/db/Dockerfile` (`postgresql-17-postgis-3`). Rebuild the db (`up.sh --build`), then **restart `web`** (`docker restart custom-osm-web-1`) so it re-runs `db:migrate` against the rebuilt db — a `--build` that only changes the db image won't recreate `web` — and restart `cgimap`. Non-destructive: the extension is created on the existing DB, no data loss. Affects production too (there the later migrations just stay silently unapplied). |
 
 > The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment
 > you must register them in the OSM's `/oauth2/applications` and put their real uid/secret here.
