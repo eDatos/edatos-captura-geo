@@ -4,7 +4,7 @@
 #
 #   ./up.sh                # usa deploy.env.local (o deploy.env si no hay sufijo)
 #   ./up.sh prod           # usa deploy.env.prod
-#   ./up.sh local --build  # regenera tars de código y reconstruye imágenes
+#   ./up.sh local --build  # reconstruye imágenes con el código actual de los submódulos
 #
 # No modifica ningún fichero upstream: los puertos se sobreescriben con !override en los
 # override.local.yml propios y se interpolan vía --env-file.
@@ -55,8 +55,6 @@ OSMCHA=(docker compose --env-file "$ENVF" -p osmcha    -f docker-compose.yml -f 
 
 UP_ARGS=(up -d)
 if [ "$DO_BUILD" -eq 1 ]; then
-  echo "[up] build-local-src: regenerando tars de web/cgimap desde los clones locales..."
-  bash "$HERE/osm-seed/compose/build-local-src.sh"
   UP_ARGS=(up -d --build)
 fi
 
@@ -64,6 +62,14 @@ echo "[up] levantando custom-osm..."
 ( cd "$HERE/osm-seed"      && "${CUSTOM[@]}" "${UP_ARGS[@]}" )
 echo "[up] levantando osmcha..."
 ( cd "$HERE/osmcha-django" && "${OSMCHA[@]}" "${UP_ARGS[@]}" )
+
+# EDATOS-5806: el nginx del frontend de osmcha resuelve la IP del contenedor 'django' al arrancar y la cachea.
+# Con --build, el contenedor django se recrea (nueva IP) pero el frontend no, así que se queda con la
+# IP vieja y /api responde 502. Forzamos que el frontend vuelva a resolver.
+if [ "$DO_BUILD" -eq 1 ]; then
+  echo "[up] refrescando el frontend de osmcha (re-resolver 'django')..."
+  ( cd "$HERE/osmcha-django" && "${OSMCHA[@]}" restart frontend >/dev/null 2>&1 || true )
+fi
 
 cat <<EOF
 

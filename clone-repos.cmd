@@ -19,8 +19,11 @@ call :clone osmx-adiff-builder    %EDATOS%  https://github.com/OSMCha/osmx-adiff
 call :clone osm-seed              %EDATOS%  https://github.com/developmentseed/osm-seed.git
 call :clone openstreetmap-cgimap  develop   https://github.com/zerebubuth/openstreetmap-cgimap.git
 
+REM openstreetmap-cgimap ships no .gitattributes; on Windows it would otherwise inherit the global
+REM core.autocrlf and check out CRLF (web/cgimap build directly from this working tree, see CLAUDE.md).
+git -C openstreetmap-cgimap config core.autocrlf false
+
 echo Hecho. Forks clonados (origin=GitLab, upstream=GitHub).
-echo Para el build local sin GitHub: osm-seed/compose/build-local-src.sh antes de docker compose build.
 goto :eof
 
 :clone
