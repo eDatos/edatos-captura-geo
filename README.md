@@ -104,8 +104,8 @@ semilla) generan su `.adiff`.
 
 | Qué | Dónde | Acceso |
 |---|---|---|
-| OSM (web + API + iD) | http://localhost | login **CAS** (SSO) — ver [Autenticación CAS](#autenticación-cas-oidc) |
-| Editor iD | http://localhost/edit | |
+| OSM (web + API + iD) | http://localhost:8088 | login **CAS** (SSO) — ver [Autenticación CAS](#autenticación-cas-oidc) |
+| Editor iD | http://localhost:8088/edit | |
 | OSMCha (revisión) | http://localhost:8000 | login **CAS** vía OSM (solo roles ADMINISTRADOR/TECNICO_DIFUSION) |
 | Mapa antes/después (adiff) | http://localhost:8083 | `/changesets/<id>.adiff` |
 | Feeds internos | http://localhost:8082 (changesets) · http://localhost:8084 (por minuto) | |
