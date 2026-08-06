@@ -221,29 +221,22 @@ cd .. && git add <module> && git commit -m "<module> -> <sha>" && git push   # a
 
 ### Commit message convention
 
-Every commit — in submodules and in the meta-repo — follows this format:
+Commit messages follow this structure:
 
-```
-EDATOS-XXXX-Nombre_de_la_rama
-> Change 1
-> Change 2
-> ...
-> Change N
-```
+    EDATOS-XXXX: (type) - Short summary
 
-- **First line:** the branch name (`GIT_BRANCH_NAME`) as the header. There is **no**
-  `EDATOS-XXXX: …` subject line and **no** blank line before the changes.
-- **Body:** one `> Change` line per logical change. Each line describes *what* changed and *why* if
-  non-obvious.
-- Do **not** append `Co-Authored-By:` (or any other trailer).
+    - Change 1
+    - Change 2
+    - ...
+    - Change N
 
-Example (submodule commit):
+Where:
 
-```
-EDATOS-5806-Integrar_cas_OSM_y_OSMCha
-> Re-añadir el campo oculto #referer en la rama solo-CAS de sessions/new
-> El botón CAS lo leía de auth_providers.js; sin él el OSM redirigía a home tras el login
-> Validado: login OSMCha sin sesión OSM -> CAS -> vuelve al authorize de OSMCha
+- `EDATOS-XXXX` is the ticket number **alone**, not the full branch slug. It is the ticket the change
+  actually belongs to, which is not necessarily the one the current branch is named after.
+- `type` is a short tag: `(feat)`, `(fix)`, `(ref)` (refactor).
+- The summary and the bullets are written in Spanish, impersonally (`Se añade…`, `Se corrige…`).
+- Bullets use `-` and explain the *why* when it is not obvious from the diff, not just the *what*.
 ```
 
 - A multi-module evolutivo = branches in each affected submodule + **a single commit** in the
