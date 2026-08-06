@@ -223,7 +223,7 @@ cd .. && git add <module> && git commit -m "<module> -> <sha>" && git push   # a
 
 Commit messages follow this structure:
 
-    EDATOS-XXXX: (type) - Short summary
+    EDATOS-XXXX - type(scope): Short summary
 
     - Change 1
     - Change 2
@@ -235,6 +235,7 @@ Where:
 - `EDATOS-XXXX` is the ticket number **alone**, not the full branch slug. It is the ticket the change
   actually belongs to, which is not necessarily the one the current branch is named after.
 - `type` is a short tag: `(feat)`, `(fix)`, `(ref)` (refactor).
+- `scope` in parentheses and in lowercase. It is added optionally if more context is required; for example, to indicate the modified modules in a multi-module project.
 - The summary and the bullets are written in Spanish, impersonally (`Se añade…`, `Se corrige…`).
 - Bullets use `-` and explain the *why* when it is not obvious from the diff, not just the *what*.
 ```
