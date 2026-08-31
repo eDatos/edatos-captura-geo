@@ -146,6 +146,22 @@ If you need a behavior change in a component, first try to achieve it from the
 override / entrypoint / env. Modifying the submodule's code is an **evolutivo** (see below) and only
 for changes that cannot be parameterized.
 
+### Inside a submodule: own files + `prepend`, not inline edits
+
+When an evolutivo *does* need code, keep it out of the upstream files too. In
+`openstreetmap-website` the CAS integration is the reference implementation of the pattern (see
+"Authentication via CAS"): all the logic lives in **new files of ours** (`lib/cas.rb`,
+`lib/cas/*_patch.rb`, `app/views/sessions/cas_*.html.erb`) and is installed from **our own
+initializer** (`config/initializers/cas.rb`) with `Module#prepend` inside `to_prepare`, so
+`users_controller.rb`, `sessions_controller.rb`, `sessions/new.html.erb` and `lib/auth.rb` stay
+byte-identical to upstream. The patched method does its work and then calls `super`, letting
+upstream's own code run unchanged (e.g. the CAS user is provisioned *before* `super`, so upstream's
+`auth_success` simply finds it by `auth_provider`/`auth_uid`).
+
+Rule of thumb: if the change can be expressed as "do something before/after/instead of an upstream
+method", it goes in a prepended module; only touch an upstream file when there is no seam (e.g. the
+`Gemfile`, or the `OmniAuth::Builder` provider list).
+
 ### Why named volumes (not bind-mounts)
 
 The project is usually cloned on a network/mapped drive, and Docker Desktop **cannot bind-mount from
@@ -193,11 +209,20 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
 
 - **OSM is the only CAS client.** `openstreetmap-website` registers an OpenID Connect provider named
   `cas` (`config/initializers/omniauth.rb`, gem `omniauth_openid_connect`) and **auto-provisions** the
-  OSM account on first login in `UsersController#auth_success`. OSMCha is **unchanged**: it keeps
-  authenticating via OAuth2 against the OSM (token + changeset comment-back intact), so its login is
-  also behind CAS by delegation.
+  OSM account on first login (`Cas::UsersControllerPatch`, prepended to `UsersController#auth_success`).
+  OSMCha is **unchanged**: it keeps authenticating via OAuth2 against the OSM (token + changeset
+  comment-back intact), so its login is also behind CAS by delegation.
+- **Where the CAS code lives (not in upstream files).** Everything is in files of ours:
+  `lib/cas.rb` (domain logic: `acl` parsing, provisioning, role reconciliation, `logout_url`),
+  `lib/cas/{users,sessions}_controller_patch.rb` and `lib/cas/auth_patch.rb` (modules *prepended* to
+  `UsersController`, `SessionsController` and `Auth` from `config/initializers/cas.rb`), and the views
+  `app/views/sessions/cas_redirect.html.erb` (transparent bounce to CAS) and `cas_login.html.erb`
+  (login page in CAS mode, rendered instead of upstream's `sessions/new`). Upstream's controllers,
+  `sessions/new.html.erb` and `lib/auth.rb` are **untouched**; the only upstream files the evolutivo
+  still edits are `Gemfile`, `config/initializers/omniauth.rb` (provider list), `config/settings.yml`
+  (documented defaults) and the `en`/`es` locales. See "Inside a submodule: own files + `prepend`".
 - **Access control via the `acl` claim.** The CAS token carries an `acl` list of `CAPTURA_GEO#<ROLE>`
-  strings. No `CAPTURA_GEO` role ⇒ login is rejected (in OSM's `auth_success`).
+  strings. No `CAPTURA_GEO` role ⇒ login is rejected (before upstream's `auth_success` runs).
 - **CAS → OSM role mapping** (then OSMCha derives its access from the OSM role):
   `ADMINISTRADOR` → OSM `administrator`+`moderator` (OSMCha staff+superuser); `TECNICO_DIFUSION` →
   OSM `moderator` (OSMCha reviewer); `TECNICO_PRODUCCION` → no OSM role (map editing only, **no** OSMCha).
@@ -212,10 +237,10 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
   browser-reachable) while the server-side **token** exchange keeps `OSM_SERVER_URL` (internal).
 - **Single logout (SLO).** Logout must terminate the **CAS** SSO session, not just the local one;
   otherwise the next login silently re-authenticates the previous user. When CAS is enabled, OSM's
-  `/logout` (`SessionsController#destroy`) clears the local session and redirects the browser to the
-  **CAS global (CAS-protocol) logout** — `<issuer without the trailing /oidc>/logout?service=<OSM home>`
+  `/logout` (`Cas::SessionsControllerPatch#destroy`) clears the local session and redirects the browser
+  to the **CAS global (CAS-protocol) logout** — `<issuer without the trailing /oidc>/logout?service=<OSM home>`
   (e.g. `${CAS base}/logout`) — which destroys the CAS SSO ticket (TGT). The URL is **derived from
-  `CAS_OIDC_ISSUER`** (`cas_logout_url` in `sessions_controller.rb`), so no extra config var. In CAS
+  `CAS_OIDC_ISSUER`** (`Cas.logout_url` in `lib/cas.rb`), so no extra config var. In CAS
   mode `/logout` acts on **GET too** (not only POST) so OSMCha can cascade. OSMCha's frontend
   `handleLogout` (`navbar_sidebar.tsx`, `user.tsx`) clears its token and then navigates to
   `${osmUrl}/logout` (`config/constants.ts:osmLogoutUrl`, derived from `OSMCHA_OSM_URL`), so OSMCha
