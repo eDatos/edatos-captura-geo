@@ -18,9 +18,12 @@ for a in "$@"; do
   esac
 done
 
-ENVF="$HERE/deploy.env.$ENV_NAME"
-[ -f "$ENVF" ] || ENVF="$HERE/deploy.env"
-EF=(); [ -f "$ENVF" ] && EF=(--env-file "$ENVF")
+# EDATOS-5926: se resuelve de nuevo, nunca se reutiliza una extracción previa. Si el common
+# metadata no responde se para igual, sin --env-file: 'down' no necesita esos valores y los
+# compose traen por defecto los puertos.
+EF=()
+ENVF="$(bash "$HERE/resolve-config.sh" "$ENV_NAME" || true)"
+[ -n "$ENVF" ] && [ -f "$ENVF" ] && EF=(--env-file "$ENVF")
 
 echo "[down] parando osmcha..."
 ( cd "$HERE/osmcha-django" && docker compose "${EF[@]}" -p osmcha    -f docker-compose.yml -f override.local.yml down "${EXTRA[@]}" )

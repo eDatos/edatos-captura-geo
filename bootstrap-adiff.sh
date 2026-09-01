@@ -9,9 +9,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 ENV_NAME="${1:-local}"
-ENVF="$HERE/deploy.env.$ENV_NAME"
-[ -f "$ENVF" ] || ENVF="$HERE/deploy.env"
-if [ -f "$ENVF" ]; then set -a; . "$ENVF"; set +a; fi
+# EDATOS-5926: las credenciales de la apidb se extraen del common metadata, como en up.sh.
+ENVF="$(bash "$HERE/resolve-config.sh" "$ENV_NAME")"
+set -a; . "$ENVF"; set +a
 : "${APIDB_NAME:=openstreetmap}"
 : "${APIDB_USER:=postgres}"
 : "${APIDB_PASSWORD:=1234}"

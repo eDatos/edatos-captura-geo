@@ -52,17 +52,57 @@ git submodule status
 
 ## 2. Configurar el entorno
 
-Toda la configuración específica de entorno (URLs, puertos, credenciales, claves OAuth) vive en un
-**único fichero** `deploy.env.<entorno>`. Crea el de tu entorno a partir de la plantilla:
+Toda la configuración específica de entorno (URLs, puertos, credenciales, claves OAuth) sale del
+**common metadata de eDatos** —la tabla compartida `tb_data_configurations`, bajo el prefijo
+`edatos.captura-geo.`—, igual que en el resto de aplicaciones de la plataforma. El fichero local
+`deploy.env.<entorno>` solo dice **dónde está esa tabla**. Créalo a partir de la plantilla:
 
 ```bash
 cp deploy.env.example deploy.env.local
 ```
 
-Los valores por defecto de la plantilla **reproducen el entorno local** (Docker Desktop) y ya traen
-unas claves OAuth funcionales para `localhost`, así que para un montaje local **no hace falta tocar
-nada**. Revisa/ajusta credenciales solo si lo necesitas. (`deploy.env.*` está *gitignored*: nunca se
-versiona; la plantilla `deploy.env.example` sí.)
+(`deploy.env.*` está *gitignored*: nunca se versiona; la plantilla `deploy.env.example` sí.)
+
+### Conexión al common metadata
+
+Rellena el bloque de arranque. Es lo **único** que hay en ese fichero: no existe forma de fijar
+localmente ninguno de los demás parámetros.
+
+```bash
+EDATOS_CONFIGURATION_DB_URL=jdbc:postgresql://host:5432/metadata
+EDATOS_CONFIGURATION_DB_USERNAME=usuario_de_solo_lectura
+EDATOS_CONFIGURATION_DB_PASSWORD=<contraseña CIFRADA>
+EDATOS_CONFIGURATION_DB_SCHEMA=metamac_common_metadata_bd
+```
+
+La contraseña va cifrada en formato `EDatosEncryptor` (el mismo de las aplicaciones Java). Para
+generarla:
+
+```bash
+docker run --rm edatos-config:v1 python -m edatos_config encrypt "la contraseña"
+```
+
+La configuración se extrae **en cada arranque**: no se cachea entre ejecuciones. Cambiar un valor
+en la tabla y volver a lanzar `up.sh` basta para que llegue a los contenedores. Y si falta una clave
+obligatoria o la tabla no responde, `up.sh` aborta **antes de levantar nada**, diciendo cuál falla.
+
+### Sembrar la tabla
+
+Hay dos scripts en `etc/db/common-metadata/postgresql/01-create/`, con la misma estructura que
+`edatos-registries`, que ejecuta a mano quien administre el common metadata (este repo sólo lee):
+
+| Script | Para qué |
+|---|---|
+| `01-edatos-captura-geo-import-data.sql` | plantilla con `FILL_*`; bajo cada clave, el valor de **DESARROLLO** comentado |
+| `02-edatos-captura-geo-import-data-dev.sql` | los valores del montaje **local** (Docker Desktop): localhost, `host.docker.internal`, puertos publicados |
+
+Como no hay modo offline, para trabajar en local necesitas un common metadata alcanzable con el
+segundo script cargado.
+
+Tres claves son **de la plataforma** y este repo no las siembra, porque las comparten todas las
+aplicaciones de eDatos: `metamac.navbar.url` (barra de navegación), `metamac.app.style.css.url`
+(hoja de estilos del tema Alisios) y `metamac.security.cas_service_logout_url` (cierre de sesión del
+CAS; esta última es opcional). Comprueba que existan antes de arrancar.
 
 ---
 
@@ -181,14 +221,19 @@ cd osmcha-django && docker compose -p osmcha      -f docker-compose.yml       -f
 
 ```bash
 cp deploy.env.example deploy.env.prod    # crea la config del nuevo entorno
-# editar deploy.env.prod (URLs, puertos, credenciales, claves OAuth) y:
+# rellenar SOLO el bloque EDATOS_CONFIGURATION_* (dónde está el common metadata de ese entorno) y:
 bash up.sh prod
 bash bootstrap-adiff.sh prod
 ```
 
-Para un dominio real: `OSM_INTERNAL_URL = OSM_PUBLIC_URL`, `SERVER_PROTOCOL=https`,
-`OAUTHLIB_INSECURE_TRANSPORT=0`, y **regenerar las apps OAuth** en ese OSM (las `*_KEY`/`*_SECRET`
-son por-instancia). El detalle está en la cabecera de `deploy.env.example`.
+Los valores del entorno no van en ese fichero, sino en la tabla `tb_data_configurations` de **ese**
+common metadata: siémbrala con
+`etc/db/common-metadata/postgresql/01-create/01-edatos-captura-geo-import-data.sql`.
+
+Para un dominio real: `osm.internal_url` = `osm.public_url`, `osm.server_protocol=https`,
+`oauth.insecure_transport=0`, y **regenerar las apps OAuth** en ese OSM (los uid/secret son
+por-instancia). El mapeo completo clave ↔ variable está en `config/deploy_env.py`, y el detalle de
+las reglas de coherencia en la cabecera de `deploy.env.example`.
 
 ---
 
@@ -274,6 +319,10 @@ autenticar contra los forks.
 
 | Síntoma | Causa / arreglo |
 |---|---|
+| `up.sh` aborta con `Configuration property not found: edatos.captura-geo.…` | esa clave no está en `tb_data_configurations`. No hay valores por defecto a propósito: siémbrala con el script de `etc/db/common-metadata/…/01-create/`. No se levantó nada, así que basta añadir la fila y repetir. |
+| `up.sh` aborta con `Could not decrypt the configuration value for property …` | una clave `.password` no contiene un criptograma de `EDatosEncryptor` (suele ser la contraseña en claro). Regenérala: `docker run --rm edatos-config:v1 python -m edatos_config encrypt "…"`. |
+| `up.sh` aborta con `Error trying to connect to the common metadata database` | el bloque `EDATOS_CONFIGURATION_*` de `deploy.env.<entorno>` es incorrecto o la tabla no es alcanzable. Recuerda que esa contraseña también va **cifrada**. La URL se lee desde el contenedor que hace la extracción, así que una BD en tu propia máquina es `host.docker.internal`, nunca `localhost`. |
+| Cambio un valor en la tabla y no llega a los contenedores | los contenedores en marcha conservan los valores de su último arranque. Vuelve a lanzar `up.sh <entorno>`, que los extrae de nuevo. |
 | `web` en bucle de reinicio tras suspender el equipo | `pid file` obsoleto de Apache. Arreglado en `images/web/start.sh`; apaño: `up.sh` + `--force-recreate web`. |
 | Login OSM da **422 (CSRF)** | `OPENSTREETMAP_memcache_servers` debe ser `memcache:11211` (las sesiones no persisten si está vacío). |
 | Home OSM **500** (`scopes for nil`) | uids/secret OAuth incorrectos; fija los reales (`OSM_ID_KEY`/`OSM_WEB_CLIENT_ID`/`OSM_WEB_KEY`) en `deploy.env.<entorno>`. |

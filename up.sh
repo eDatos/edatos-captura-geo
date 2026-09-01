@@ -24,13 +24,9 @@ for a in "$@"; do
   esac
 done
 
-ENVF="$HERE/deploy.env.$ENV_NAME"
-[ -f "$ENVF" ] || ENVF="$HERE/deploy.env"
-if [ ! -f "$ENVF" ]; then
-  echo "ERROR: no existe $HERE/deploy.env.$ENV_NAME ni $HERE/deploy.env" >&2
-  echo "Crea uno:  cp \"$HERE/deploy.env.example\" \"$HERE/deploy.env.$ENV_NAME\"  (y rellena credenciales)" >&2
-  exit 1
-fi
+# EDATOS-5926: la configuración se extrae del common metadata en CADA arranque. Mismo formato y
+# mismos nombres de variable, así que el resto de up.sh no cambia.
+ENVF="$(bash "$HERE/resolve-config.sh" "$ENV_NAME")"
 echo "[up] entorno: $ENVF"
 
 set -a; . "$ENVF"; set +a

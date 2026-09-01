@@ -3,3 +3,8 @@
 deploy.env
 deploy.env.*
 !deploy.env.example
+
+# EDATOS-5926: deploy.env generado, con los secretos ya descifrados.
+.runtime/
+__pycache__/
+*.py[cod]

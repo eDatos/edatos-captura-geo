@@ -20,9 +20,10 @@ brought up with Docker Compose as **two groups** of cooperating containers:
 top-level subfolder (`iD`, `openstreetmap-website`, `openstreetmap-cgimap`, `osm-seed`, `osmcha`,
 `osmcha-django`, `osmcha-frontend`, `osmx-adiff-builder`) is a **git submodule** pinned to a specific
 commit of its ISTAC fork. The application code lives in the submodules; this meta-repo provides
-**orchestration only**: scripts (`up.sh`, `down.sh`, `bootstrap-adiff.sh`), per-environment config
-(`deploy.env.*`), and the override/template files that adapt each submodule without touching its
-upstream.
+**orchestration only**: scripts (`up.sh`, `down.sh`, `bootstrap-adiff.sh`, `resolve-config.sh`), the
+client that reads the environment's configuration from the eDatos common metadata (`edatos_config/`,
+`config/deploy_env.py`, `etc/`), and the override/template files that adapt each submodule without
+touching its upstream.
 
 ## Commands
 
@@ -53,6 +54,13 @@ bash down.sh -v
 # Container status of each group
 cd osm-seed      && docker compose -p custom-osm -f compose/web.yml    -f compose/override.local.yml ps
 cd osmcha-django && docker compose -p osmcha      -f docker-compose.yml -f override.local.yml         ps
+
+# Configuration (see "How configuration fits together"): resolve it from the common metadata
+# without starting anything — prints the path of the effective env file and writes .runtime/.
+bash resolve-config.sh local
+
+# Encrypt a '.password' value for the common metadata (EDatosEncryptor format)
+docker run --rm edatos-config:v1 python -m edatos_config encrypt "la contraseña"
 ```
 
 There is no test suite or linter at the meta-repo level: it is deployment infrastructure. Tests (if
@@ -105,18 +113,83 @@ DB/memcache — because the dev branch of `osm-seed/images/web/start.sh` reuses 
 ## How configuration fits together (read this before touching anything environment-related)
 
 The **single source of truth** for all environment-specific config (URLs, ports, credentials, OAuth
-keys) is a single `deploy.env.<environment>` file at the root. It is *gitignored*; only the
-`deploy.env.example` template is versioned. Flow run by `up.sh`:
+keys) is the eDatos **common metadata**: the shared `tb_data_configurations` table, under the
+`edatos.captura-geo.` prefix. The local `deploy.env.<environment>` only says **where that table
+is** — the same criterion as every other eDatos application (`edatos-registries`,
+`ipc-calculator`). It is *gitignored*; only `deploy.env.example` is versioned.
 
-1. `source deploy.env.<environment>` (or `deploy.env` without a suffix).
-2. **Renders** the `.dev.*` templates → real `.env*` files that the compose files read, substituting
-   `${VAR}` with the values from `deploy.env`. Templates: `osm-seed/envs/.dev.web`,
-   `osm-seed/envs/.dev.db`, `osmcha-django/.dev.osmcha`. The generated `.env*` files are **not edited
-   by hand** (the next `up.sh` overwrites them); edit the `.dev.*` template or the `deploy.env`.
-3. Passes `deploy.env` as `--env-file` to `docker compose` (interpolates the ports in the overrides).
+Flow run by `up.sh`:
 
-So, to change a port, a URL, or a credential you **edit `deploy.env.<environment>`**, never the
-compose files or the generated `.env*`.
+1. `resolve-config.sh <environment>` reads the `EDATOS_CONFIGURATION_*` block of
+   `deploy.env.<environment>`, resolves every parameter from the common metadata and writes
+   `.runtime/deploy.env.<environment>` (mode 600, gitignored — it holds decrypted secrets). It
+   prints the path of that file on stdout; that is what `up.sh` uses.
+2. `source` that file.
+3. **Renders** the `.dev.*` templates → real `.env*` files that the compose files read, substituting
+   `${VAR}` with the values. Templates: `osm-seed/envs/.dev.web`, `osm-seed/envs/.dev.db`,
+   `osmcha-django/.dev.osmcha`. The generated `.env*` files are **not edited by hand** (the next
+   `up.sh` overwrites them).
+4. Passes it as `--env-file` to `docker compose` (interpolates the ports in the overrides).
+
+So, to change a port, a URL, or a credential you **change the row in `tb_data_configurations`** and
+re-run `up.sh`; never the compose files, the generated `.env*` or `.runtime/deploy.env.*`.
+
+**No local override, no cache.** The bootstrap block is mandatory: without it `up.sh` aborts before
+touching a container, and there is no way to supply a value from the local file. Every run
+re-extracts from the table — `down.sh` and `bootstrap-adiff.sh` too — so a stale
+`.runtime/deploy.env.*` is never reused. `down.sh` is the one exception to failing hard: if the
+table is unreachable it stops the stack anyway, without `--env-file`.
+
+Consequence for local work: there is no offline mode. Point `deploy.env.local` at a common metadata
+seeded with `02-edatos-captura-geo-import-data-dev.sql`, which holds exactly the Docker Desktop
+values (localhost, `host.docker.internal`).
+
+### The client (`edatos_config/` + `config/deploy_env.py`)
+
+- **`edatos_config/`** is the platform client, vendored **unchanged** from `ipc-calculator` (its
+  README declares it self-contained and extractable). It handles the JDBC URL parsing, the
+  `EDatosEncryptor`-compatible decryption, the read-only guarantee (`readonly=True` + only
+  `SELECT`s), the cache and the `unprefixed()` view. Do not fork it: fixes belong upstream in the
+  shared library.
+- **`config/deploy_env.py`** is the only consumer: one `Property(variable, key)` row per
+  `deploy.env` variable, in the order of `deploy.env.example`. Adding a parameter = a row in the
+  table plus a line here. Everything is read with `retrieve_*` (**no defaults**): a missing key
+  aborts `up.sh` naming the full key, before a single container is touched.
+- Values are emitted **single-quoted**, so a `$` inside a password is not expanded when the file is
+  sourced. The table is expected to hold complete values; it does not interpolate (neither does the
+  Java `ConfigurationService`).
+- Two keys hold a **JDBC URL** (`osm.db.url`, `osmcha.db.url`) as the rest of the platform does;
+  only the database name is projected onto `APIDB_NAME` / `OSMCHA_DB_NAME`, because the host and
+  port inside the compose network are pinned by the (unversioned) `.dev.db` template.
+- The client runs in a throwaway container built from `etc/edatos-config/Dockerfile`, so no host
+  Python is needed. It mounts the repo read-only and writes to stdout.
+
+### Platform-wide keys (not ours to seed)
+
+Three values come from keys the whole platform shares, defined by `edatos-core-utils` and read with
+`unprefixed()`. Our seed scripts **deliberately omit them**, exactly as `edatos-registries` does:
+
+| Shared key | Variable | Notes |
+|---|---|---|
+| `metamac.navbar.url` | `EDATOS_NAVBAR_URL` | required |
+| `metamac.app.style.css.url` | `EDATOS_THEME_CSS_URL` | required; in `edatos-registries` it is documented as the remote Alisios stylesheet whose domain also feeds the CSP header — exactly our use |
+| `metamac.security.cas_service_logout_url` | `CAS_SERVICE_LOGOUT_URL` | **optional**: absent, the OSM derives it from `cas.oidc.issuer_uri` (see "Single logout") |
+
+### Seeding the table
+
+`etc/db/common-metadata/postgresql/01-create/` holds the two scripts, same folder layout as
+`edatos-registries` and `ipc-calculator`: `01-edatos-captura-geo-import-data.sql` (template with
+`FILL_*` and a commented `-- Ejemplo DESARROLLO:` insert under each key) and
+`02-edatos-captura-geo-import-data-dev.sql` (the development values). Both are **run by hand** by
+whoever administers the common metadata, are single-shot (plain inserts abort on a duplicate key),
+and never by `up.sh`: this repo only reads.
+
+Encrypt a `.password` value (the only keys that travel encrypted, per platform convention — OAuth
+and OIDC secrets are stored plain, as in `edatos-registries`):
+
+```bash
+docker run --rm edatos-config:v1 python -m edatos_config encrypt "la contraseña"
+```
 
 ### Default map view (`DEFAULT_MAP_*`)
 
@@ -238,9 +311,13 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
 - **Single logout (SLO).** Logout must terminate the **CAS** SSO session, not just the local one;
   otherwise the next login silently re-authenticates the previous user. When CAS is enabled, OSM's
   `/logout` (`Cas::SessionsControllerPatch#destroy`) clears the local session and redirects the browser
-  to the **CAS global (CAS-protocol) logout** — `<issuer without the trailing /oidc>/logout?service=<OSM home>`
-  (e.g. `${CAS base}/logout`) — which destroys the CAS SSO ticket (TGT). The URL is **derived from
-  `CAS_OIDC_ISSUER`** (`Cas.logout_url` in `lib/cas.rb`), so no extra config var. In CAS
+  to the **CAS global (CAS-protocol) logout** — `<endpoint>?service=<OSM home>` — which destroys the
+  CAS SSO ticket (TGT). Since EDATOS-5926 that endpoint is the platform-wide
+  **`metamac.security.cas_service_logout_url`** key of the common metadata (`CAS_SERVICE_LOGOUT_URL`
+  → `settings.local.yml:cas_service_logout_url`), so it is decided once for the whole platform. When
+  the key is absent, `Cas.logout_url` (`lib/cas.rb`) **derives** it from `CAS_OIDC_ISSUER` as before
+  — strip the trailing `/oidc`, append `/logout` — so SLO keeps working in an environment where the
+  shared key has not been seeded. In CAS
   mode `/logout` acts on **GET too** (not only POST) so OSMCha can cascade. OSMCha's frontend
   `handleLogout` (`navbar_sidebar.tsx`, `user.tsx`) clears its token and then navigates to
   `${osmUrl}/logout` (`config/constants.ts:osmLogoutUrl`, derived from `OSMCHA_OSM_URL`), so OSMCha
@@ -307,6 +384,19 @@ Where:
 - Recommended config (once): `git config --global submodule.recurse true` and
   `git config --global push.recurseSubmodules on-demand`.
 
+### Comment budget: two lines, and only when needed
+
+**Comments are the exception, not the rule.** Keep them to a strict maximum of **two lines per
+block** — file headers, docstrings and section banners included — and write one only when the code
+cannot carry the meaning itself. A clearer name, a smaller function or an explicit constant beats a
+paragraph. Never restate what the next line already says.
+
+- **The *why*, not the *what*.** If a line is not surprising, it needs no comment.
+- **Prose belongs in the docs.** Rationale, alternatives considered, operating instructions and
+  background go in `README.md` or this file, and the comment just points there (`see CLAUDE.md,
+  "…"`). Do not grow explanatory blocks inside the code.
+- Applies to every language in the repo, and to the SQL of `etc/db/` as well.
+
 ### Comment convention (evolutivo markers)
 
 Every comment we add to mark a Custom-OSM change (an *evolutivo*) begins with `EDATOS-XXXX:` — the
@@ -355,7 +445,11 @@ core.autocrlf false`.
 | OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
 | No CAS button / still asking for password | `CAS_OIDC_ISSUER` did not reach the `web` container; check `deploy.env`, re-render with `up.sh`, and **rebuild** (`--build`) since `Gemfile`/`start.sh` changed. |
 | CAS login → "Access denied: your account has no role" | the CAS `acl` has no `CAPTURA_GEO#<ROLE>`; check the claim release and the user's roles in CAS. |
-| After logout, next login re-enters as the previous user (no prompt) | CAS SSO session (TGT) not terminated. OSM redirects logout to the CAS **global** `/logout` (derived from `CAS_OIDC_ISSUER`); confirm that derived URL is the real CAS logout. Note: the OIDC `end_session`/`oidcLogout` did **not** kill the SSO in this Apereo CAS even with a valid `id_token_hint` — that's why the global logout is used. See "Single logout (SLO)". |
+| After logout, next login re-enters as the previous user (no prompt) | CAS SSO session (TGT) not terminated. OSM redirects logout to the CAS **global** `/logout`, from `metamac.security.cas_service_logout_url` or, absent that, derived from `CAS_OIDC_ISSUER`; confirm that URL is the real CAS logout. Note: the OIDC `end_session`/`oidcLogout` did **not** kill the SSO in this Apereo CAS even with a valid `id_token_hint` — that's why the global logout is used. See "Single logout (SLO)". |
+| `up.sh` aborts with `Configuration property not found: edatos.captura-geo.…` | that key is not in `tb_data_configurations`. By design there are no defaults: seed it with the script in `etc/db/common-metadata/…/01-create/`. Nothing was started, so just add the row and re-run. |
+| `up.sh` aborts with `Could not decrypt the configuration value for property …` | a `.password` key holds something that is not an `EDatosEncryptor` ciphertext (a plaintext password, typically). Re-generate it: `docker run --rm edatos-config:v1 python -m edatos_config encrypt "…"`. |
+| `up.sh` aborts with `Error trying to connect to the common metadata database` | the bootstrap block of `deploy.env.<env>` is wrong or the table is unreachable. Check `EDATOS_CONFIGURATION_DB_*`; remember the password there is **encrypted** too. The URL is read from **inside the resolver's container**, so a database on the developer's own machine is `host.docker.internal`, never `localhost`. |
+| A change in the table does not reach the containers | the running containers hold the values of their last start. Re-run `up.sh <env>`, which re-extracts (no `--build` needed unless `start.sh`/`Gemfile` changed). |
 | OSMCha → 403 with a valid user | a `TECNICO_PRODUCCION` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_DIFUSION`/`ADMINISTRADOR`. |
 | OSMCha → 502 on `/api/...` after `--build` | the frontend nginx cached the old `django` container IP (recreated by the build). `up.sh --build` restarts the frontend; otherwise `docker restart osmcha-frontend-1`. |
 | `adiff-builder` restart loop (`$'\r'`, `syntax error`) | scripts checked out with CRLF (`git core.autocrlf=true` on Windows). The image Dockerfile normalizes to LF; prefer `git config --global core.autocrlf input`. |
