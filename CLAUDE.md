@@ -251,14 +251,19 @@ This is the least obvious part of the architecture — all of these services are
 
 1. **`db`** (PostgreSQL apidb) runs with `wal_level=logical` (prerequisite for minutely replication).
 2. **`changeset-replication`** reads the apidb and produces the changeset feed (`state.yaml` +
-   `.osm.gz`); **`replication-web`** (nginx) serves it on `:8082`.
+   `.osm.gz`), served by **`feeds-web`** on `:8082`.
 3. **`replication-job`** (osmdbt) reads Postgres logical replication and produces the **minutely**
-   feed (`state.txt` with `sequenceNumber=` + `.osc.gz`); **`minute-web`** serves it on `:8084`.
-4. **`adiff-builder`** (`osmx-adiff-builder`) consumes the minutely feed, maintains an OSMExpress
-   mirror (`/mnt/osmx/planet.osmx`), generates a split-adiff per changeset with `osmx-rs`, merges
-   them (`merge_adiffs.py` / `merge.mk`), and writes the final `.adiff` files.
-5. **`adiff-web`** serves the `.adiff` files (gzip + CORS) on `:8083`, which is the
+   feed (`state.txt` with `sequenceNumber=` + `.osc.gz`), served by **`feeds-web`** on `:8084`.
+4. **`adiff-builder`** (`osmx-adiff-builder`) consumes the minutely feed (`http://feeds-web:8084`),
+   maintains an OSMExpress mirror (`/mnt/osmx/planet.osmx`), generates a split-adiff per changeset with
+   `osmx-rs`, merges them (`merge_adiffs.py` / `merge.mk`), and writes the final `.adiff` files.
+5. **`feeds-web`** also serves the `.adiff` files (gzip + CORS) on `:8083`, which is the
    `OSMCHA_ADIFF_SERVICE_URL` that OSMCha consumes to draw the before/after map.
+
+> **`feeds-web`** (EDATOS-5926) is a single `nginx:alpine` (built from `osm-seed/images/feeds-web`,
+> config in `nginx.conf`) that replaces the three former per-feed nginx (`replication-web`, `minute-web`,
+> `adiff-web`). It listens on `:8082`/`:8083`/`:8084` with the **same ports and paths** as before, so no
+> consumer URL changes; the upstream `osmx-adiff-builder/Dockerfile.nginx` is left untouched (just unused).
 
 `bootstrap-adiff.sh` seeds (1) the initial `state.txt` of the minutely feed and (2) the
 `planet.osmx` mirror by dumping the apidb to PBF and pinning its `sequenceNumber`. **Only changesets
