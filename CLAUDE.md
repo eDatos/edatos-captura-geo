@@ -342,6 +342,16 @@ Login to OSM and OSMCha is delegated to the corporate **CAS** (Apereo, OpenID Co
   the access token (`fetch_osm_roles`) and applies `osm_access_allowed` / `osm_is_admin`
   (`osmchadjango/users/utils.py`). The OAuth **authorize** redirect targets `OSM_BROWSER_URL` (public,
   browser-reachable) while the server-side **token** exchange keeps `OSM_SERVER_URL` (internal).
+- **OSMCha's API only accepts its own token (EDATOS-5926).** Since OAuth2-against-OSM is the *only*
+  way in, DRF's `DEFAULT_AUTHENTICATION_CLASSES` are cut down to `TokenAuthentication` in
+  `config/settings/edatos.py` — a file of ours that is just `config.settings.local` plus that
+  override, pointed at by `DJANGO_SETTINGS_MODULE` in `override.local.yml` (both as a build arg and
+  in the `django`/`fetcher` env, since the `.dev.osmcha` template is gitignored). Upstream's dev
+  settings list `BasicAuthentication` first, which made DRF answer every 401 with an HTTP Basic
+  challenge that the browser resolved with its own login dialog, bypassing CAS entirely (upstream's
+  own `production.py` already drops it). Complementing it, `handleUnauthorized`
+  (`osmcha-frontend/src/utils/session.ts`, called from `handleResponse`) drops a rejected token and
+  re-enters the normal flow, so a token the backend no longer knows cannot lock the user out.
 - **Single logout (SLO).** Logout must terminate the **CAS** SSO session, not just the local one;
   otherwise the next login silently re-authenticates the previous user. When CAS is enabled, OSM's
   `/logout` (`Cas::SessionsControllerPatch#destroy`) clears the local session and redirects the browser
@@ -485,6 +495,7 @@ core.autocrlf false`.
 | `up.sh` aborts with `Error trying to connect to the common metadata database` | the bootstrap block of `deploy.env.<env>` is wrong or the table is unreachable. Check `EDATOS_CONFIGURATION_DB_*`; remember the password there is **encrypted** too. The URL is read from **inside the resolver's container**, so a database on the developer's own machine is `host.docker.internal`, never `localhost`. |
 | A change in the table does not reach the containers | the running containers hold the values of their last start. Re-run `up.sh <env>`, which re-extracts (no `--build` needed unless `start.sh`/`Gemfile` changed). |
 | OSMCha → 403 with a valid user | a `TECNICO_PRODUCCION` (no `moderator`/`administrator`) — by design has no OSMCha access; reviewing needs `TECNICO_DIFUSION`/`ADMINISTRADOR`. |
+| OSMCha pops the **browser's own** user/password dialog (not the CAS page) | a stale OSMCha token in `localStorage` (typically issued before a `down.sh -v`). It is not the token that breaks things: upstream's dev settings put `BasicAuthentication` first in DRF's `DEFAULT_AUTHENTICATION_CLASSES`, so **every** 401 carried `WWW-Authenticate: Basic realm="api"` and the browser answered it itself — including the 401 on the open `POST /api/v1/social-auth/`, which sends the token too (DRF authenticates before checking permissions), so even "Sign in" was dead. Since EDATOS-5926 `config/settings/edatos.py` leaves only `TokenAuthentication` and the frontend clears the rejected token and bounces to OSM → CAS. See "Authentication via CAS". |
 | OSMCha → 502 on `/api/...` after `--build` | the frontend nginx cached the old `django` container IP (recreated by the build). `up.sh --build` restarts the frontend; otherwise `docker restart osmcha-frontend-1`. |
 | `adiff-builder` restart loop (`$'\r'`, `syntax error`) | scripts checked out with CRLF (`git core.autocrlf=true` on Windows). The image Dockerfile normalizes to LF; prefer `git config --global core.autocrlf input`. |
 | `cgimap` build fails / odd runtime errors after touching its source | `openstreetmap-cgimap` ships no `.gitattributes`, so on Windows it can check out CRLF like `adiff-builder` did. Fix once: `git -C openstreetmap-cgimap config core.autocrlf false`. |
