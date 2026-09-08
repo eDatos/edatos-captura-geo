@@ -203,6 +203,35 @@ under `RAILS_ENV=production`); instead `osm-seed/images/web/start.sh` renders th
 `OSM.defaultLocation` (consumed as the last fallback in `OSM.mapParams`). Consequence: after the initial
 `--build`, changing the values only needs `up.sh <env>` (recreates `web`), **no rebuild**.
 
+### OAuth 2 applications (`OSM_ID_KEY`, `OSM_WEB_CLIENT_ID`/`OSM_WEB_KEY`, `OSMCHA_OAUTH_KEY`/`OSMCHA_OAUTH_SECRET`)
+
+OSM is an OAuth2 **provider** (Doorkeeper) for three built-in clients: the **iD** editor
+(`id_application` = `OSM_ID_KEY`), the **web site** itself (`oauth_application`/`oauth_key` =
+`OSM_WEB_CLIENT_ID`/`OSM_WEB_KEY`) and **OSMCha** (`OSMCHA_OAUTH_KEY`/`OSMCHA_OAUTH_SECRET`). Their
+uid/secret are **fixed values in the common metadata** (plain, not `.password`), keeping the metadata
+the single source of truth.
+
+EDATOS-5926: at every boot `osm-seed/images/web/start.sh` (`setup_oauth_apps`) runs
+`rails oauth:edatos_seed_apps` (`openstreetmap-website/lib/tasks/edatos_seed_oauth_apps.rake`), which
+**deterministically (re)creates the three `oauth_applications` with exactly those fixed uid/secret**,
+owned by the seeded `admin`, idempotently (find-or-create by uid). This replaced upstream's
+`oauth:register_apps`, which generated **random** uids and only wrote them to
+`config/settings.local.yml` — so the metadata values were ignored, iD/web worked only via that shadow
+file (which `start.sh` wipes each boot), and OSMCha's app was never created (→ `invalid_client`). Now
+the apps in the apidb match the metadata in `settings.yml`, so recreating `web` is safe.
+
+- iD and the web site never do a redirect flow — their token is minted server-side by
+  `User#oauth_token` — so their `redirect_uri` is a native OOB placeholder. OSMCha *is* a real redirect
+  client: its `redirect_uri` is `${OSMCHA_PUBLIC_URL}/authorized` and must match what OSMCha sends.
+  Because `OSMCHA_OAUTH_*` and `OSMCHA_PUBLIC_URL` are needed to seed that app, they are also passed
+  into the `web` container (`osm-seed/compose/override.local.yml`), not only into `osmcha-django`.
+- To let that `http://localhost:<port>/…` redirect register in local **production** mode, a
+  Custom-OSM-owned initializer (`config/initializers/edatos_oauth_localhost_redirect.rb`) re-exempts
+  `localhost` from Doorkeeper's `force_ssl_in_redirect_uri` (upstream only exempts `127.0.0.1`/`::1`);
+  it is inert on real https deployments. `doorkeeper.rb` stays byte-identical to upstream.
+- Changing a uid/secret = change the metadata row and `up.sh` (recreates `web`; the seeder reconciles
+  the app). Registering apps by hand in `/oauth2/applications` is **no longer needed**.
+
 ## Inviolable principle: do not modify upstream
 
 The submodules are forks of external projects; the goal is to be able to rebase onto upstream. Every
@@ -445,7 +474,7 @@ core.autocrlf false`.
 |---|---|
 | `web` in a restart loop after suspending the machine | Stale Apache PID file; already fixed in `images/web/start.sh`. Workaround: `up.sh` + recreate `web`. |
 | OSM login → 422 (CSRF) | `OPENSTREETMAP_memcache_servers` must be `memcache:11211` (without it sessions do not persist). |
-| OSM home → 500 (`scopes for nil`) | wrong OAuth uids/secret; set the real ones in `deploy.env.<environment>` (`OSM_ID_KEY`, `OSM_WEB_CLIENT_ID`, `OSM_WEB_KEY`). |
+| OSM home → 500 (`scopes for nil`) | `id_application`/`oauth_application` points at a uid with no `oauth_applications` row (`User#oauth_token` calls `.scopes` on `nil`). Since EDATOS-5926 the apps are seeded deterministically from the metadata (`oauth:edatos_seed_apps`), so this should not happen; if it does, the metadata uid/secret and the apidb disagree — re-run `up.sh` (re-seeds) and check `oauth_applications`. |
 | A `--bs-*` colour override in `alisios.scss` does not reach links (or `.text-*`, tables…) | Bootstrap 5.3 paints from the **`-rgb` triplet**, not from the colour var: `_reboot.scss` has `a { color: rgba(var(--bs-link-color-rgb), …) }` and `a:hover { --bs-link-color-rgb: var(--bs-link-hover-color-rgb) }`, so `--bs-link-color`/`--bs-link-hover-color` only reach `.btn-link`, `.nav-link` and `.pagination`; likewise `--bs-primary-rgb` (`.text-*`, `.bg-*`, focus rings) and `--bs-emphasis-color-rgb` (striped/hover tables, `navbar-light`). A triplet holds a bare `r, g, b` list, which cannot be derived from a design token: CSS has no operation that splits a `var()` colour (relative colour syntax and `color-mix()` return colours) and Sass never sees the runtime value — hence the literal triplets in `alisios.scss`. Miss one and Bootstrap's own dark-mode value leaks in even with the light theme forced. |
 | OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
 | No CAS button / still asking for password | `CAS_OIDC_ISSUER` did not reach the `web` container; check `deploy.env`, re-render with `up.sh`, and **rebuild** (`--build`) since `Gemfile`/`start.sh` changed. |
@@ -462,8 +491,9 @@ core.autocrlf false`.
 | `cgimap` not responding after restarting `db` | restart `cgimap`. |
 | `db:migrate` aborts on `enable_extension("postgis")`, or dev → 500 `PendingMigrationError` | the apidb image must ship PostGIS (the OSM code now has a postgis migration); installed in `images/db/Dockerfile` (`postgresql-17-postgis-3`). Rebuild the db (`up.sh --build`), then **restart `web`** (`docker restart custom-osm-web-1`) so it re-runs `db:migrate` against the rebuilt db — a `--build` that only changes the db image won't recreate `web` — and restart `cgimap`. Non-destructive: the extension is created on the existing DB, no data loss. Affects production too (there the later migrations just stay silently unapplied). |
 
-> The OAuth2 apps (`*_KEY`/`*_SECRET` in `deploy.env`) are **per OSM instance**: in a new environment
-> you must register them in the OSM's `/oauth2/applications` and put their real uid/secret here.
+> EDATOS-5926: the OAuth2 apps (iD, web, OSMCha) are **seeded deterministically** from the fixed
+> uid/secret in the common metadata on every boot (`oauth:edatos_seed_apps`); you do **not** register
+> them by hand in `/oauth2/applications`. See "OAuth 2 applications" under "How configuration fits together".
 
 ## CI
 
