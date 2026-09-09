@@ -5,6 +5,7 @@
 #   ./up.sh                # usa deploy.env.local (o deploy.env si no hay sufijo)
 #   ./up.sh prod           # usa deploy.env.prod
 #   ./up.sh local --build  # reconstruye imágenes con el código actual de los submódulos
+#   ./up.sh local --dev    # arranca el web en modo desarrollo (hot-reload de HTML/CSS)
 #
 # No modifica ningún fichero upstream: los puertos se sobreescriben con !override en los
 # override.local.yml propios y se interpolan vía --env-file.
@@ -13,9 +14,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 ENV_NAME="local"
 DO_BUILD=0
+DEV_MODE=0
 for a in "$@"; do
   case "$a" in
     --build) DO_BUILD=1 ;;
+    --dev)   DEV_MODE=1 ;;
     -*)      echo "opción desconocida: $a" >&2; exit 2 ;;
     *)       ENV_NAME="$a" ;;
   esac
@@ -51,6 +54,13 @@ render "$HERE/osmcha-django/.dev.osmcha" "$HERE/osmcha-django/.env"
 echo "[up] .env* renderizados desde las plantillas .dev.*"
 
 CUSTOM=(docker compose --env-file "$ENVF" -p custom-osm -f compose/web.yml -f compose/override.local.yml)
+# EDATOS-5774: modo desarrollo (--dev) -> añade un 3er -f que arranca el 'web' con rails server
+# -e development y bind-mount del código (hot-reload de HTML/CSS). Mismo puerto, CAS y DB que
+# producción; todo lo no fijado ahí se hereda de override.local.yml. Sin --dev el comando es idéntico.
+if [ "$DEV_MODE" -eq 1 ]; then
+  CUSTOM+=(-f compose/override.dev.yml)
+  echo "[up] modo DESARROLLO: 'web' en rails server -e development con hot-reload de HTML/CSS"
+fi
 OSMCHA=(docker compose --env-file "$ENVF" -p osmcha    -f docker-compose.yml -f override.local.yml)
 
 UP_ARGS=(up -d)
