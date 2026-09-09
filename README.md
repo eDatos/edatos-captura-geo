@@ -325,12 +325,21 @@ git submodule foreach 'git switch -c "$(git -C "$toplevel" symbolic-ref --short 
 | Cualquier otro Ruby: `app/controllers`, `app/models`, `lib/`, `config/initializers` | `up.sh local --build` — el override de dev solo bind-montea `views`, `stylesheets` y `start.sh` |
 | `Gemfile`, `images/web/Dockerfile`, `images/web/start.sh` | `up.sh local --build` |
 | `openstreetmap-cgimap`, `osmcha-django`, `osmcha-frontend`, `osmx-adiff-builder` | `up.sh local --build` (en `osmcha-django` el bind-mount `.:/app` está eliminado a propósito) |
+| `iD/dist/**` (el bundle ya compilado) | `up.sh local --build` |
+| `iD/modules/**`, `iD/css/**`, `iD/data/**`, `iD/svg/**` (la fuente) | `npm install && npm run all` dentro de `iD/`, y luego `up.sh local --build` |
 | Overrides de compose, plantillas `.dev.*` | `up.sh local` |
 | Un valor del common metadata | `up.sh local` (se re-extrae en cada arranque) |
 
 `--build` reconstruye los dos grupos, pero la caché de Docker solo recompila de verdad el módulo que
 cambiaste, y `up.sh --build` ya reinicia el frontend de OSMCha (evita el 502). Comprueba en
 `:8088` / `:8000` / `:8083` y commitea solo cuando funcione.
+
+iD son **dos filas** porque de su árbol solo se consume `dist/`: la imagen `web` copia ese directorio
+sobre el que instala yarn, así que un cambio en la fuente no llega hasta que lanzas el build de iD que
+lo regenera (`dist/` va committeado en el repo de iD, como hace upstream en cada release). Y no tiene
+recarga en caliente ni con `--dev`: ese override solo bind-montea `app/views` y `app/assets/stylesheets`
+de `openstreetmap-website`, no `node_modules`, y `start.sh` no reprecompila assets al arrancar. Detalle
+en CLAUDE.md, "Building images from the local clones".
 
 **3. Ojo al detached HEAD.** Con `submodule.recurse = true`, cada `git pull`/`git switch` del
 meta-repo re-detacha los 8 módulos al commit fijado. No pierdes commits (siguen colgando de la rama

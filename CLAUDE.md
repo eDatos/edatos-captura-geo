@@ -514,6 +514,28 @@ edits — no need to commit just to test a change with `up.sh --build`. The evol
 "done" once it's committed + pushed and the meta-repo pointer is advanced (see "Working with
 submodules" above).
 
+**iD (EDATOS-5926).** The editor served at `/edit` is the **`iD` submodule's**, not the npm release.
+`openstreetmap-website` consumes iD as the `@openstreetmap/id` package (`package.json`), and its
+Sprockets wiring points at that package's `dist/`: `config/initializers/assets.rb` adds
+`node_modules/@openstreetmap/id/dist` to the asset paths, `app/assets/config/manifest.js` links its
+`img`/`data`/`locales`/`mapillary-js`/`pannellum` trees, `lib/id.rb` reads the locales from there, and
+`app/assets/javascripts/id.js` + `app/assets/stylesheets/id.css` require `dist/iD.js` / `dist/iD.css`.
+So the seam is that one directory: `osm-seed/compose/web.yml` passes `iD/dist` as the named build
+context `id`, and the web Dockerfile **replaces** the yarn-installed `dist/` with it (`rm -rf` then
+`COPY --from=id`) right after `yarn install` and before `assets:precompile`. The submodule pointer
+therefore decides the version, and no upstream file is touched — `@openstreetmap/id` deliberately
+stays in `package.json` because it is what creates the directory all of the above already point at
+(the npm tarball is downloaded and then overwritten; that is the price of not patching upstream).
+
+- **Only `dist/` is consumed.** iD commits its build output (upstream force-adds it on each release,
+  which is also exactly what the npm tarball ships), so editing `iD/modules/**` has no effect until
+  you regenerate it: `npm install && npm run all` inside `iD/`, then `up.sh <env> --build`. Building
+  iD inside the Docker build was rejected on purpose: it would add iD's own ~790-package `npm
+  install` (its `package-lock.json`) to every uncached rebuild.
+- **No hot-reload, not even with `--dev`.** `override.dev.yml` bind-mounts only `app/views`,
+  `app/assets/stylesheets` and `start.sh`, and `start.sh` never re-runs `yarn`/`assets:precompile`,
+  so iD always needs `--build`.
+
 `openstreetmap-website` ships its own `.gitattributes` (`eol=lf`), so its working tree is always LF
 regardless of the local `core.autocrlf`. `openstreetmap-cgimap` does not, so on Windows with the
 default `core.autocrlf=true` it can check out CRLF — the same bug class already seen with
@@ -526,6 +548,7 @@ default `core.autocrlf=true` it can check out CRLF — the same bug class alread
 |---|---|
 | `web` in a restart loop after suspending the machine | Stale Apache PID file; already fixed in `images/web/start.sh`. Workaround: `up.sh` + recreate `web`. |
 | OSM login → 422 (CSRF) | `OPENSTREETMAP_memcache_servers` must be `memcache:11211` (without it sessions do not persist). |
+| A change in `iD` does not show up at `/edit` | Only `iD/dist/` is consumed, so a source edit needs iD's own build first (`npm install && npm run all` inside `iD/`), then `up.sh <env> --build`. There is no hot-reload even with `--dev` (`node_modules` is not bind-mounted). See "Building images from the local clones". |
 | OSM home → 500 (`scopes for nil`) | `id_application`/`oauth_application` points at a uid with no `oauth_applications` row (`User#oauth_token` calls `.scopes` on `nil`). Since EDATOS-5926 the apps are seeded deterministically from the metadata (`oauth:edatos_seed_apps`), so this should not happen; if it does, the metadata uid/secret and the apidb disagree — re-run `up.sh` (re-seeds) and check `oauth_applications`. |
 | A `--bs-*` colour override in `alisios.scss` does not reach links (or `.text-*`, tables…) | Bootstrap 5.3 paints from the **`-rgb` triplet**, not from the colour var: `_reboot.scss` has `a { color: rgba(var(--bs-link-color-rgb), …) }` and `a:hover { --bs-link-color-rgb: var(--bs-link-hover-color-rgb) }`, so `--bs-link-color`/`--bs-link-hover-color` only reach `.btn-link`, `.nav-link` and `.pagination`; likewise `--bs-primary-rgb` (`.text-*`, `.bg-*`, focus rings) and `--bs-emphasis-color-rgb` (striped/hover tables, `navbar-light`). A triplet holds a bare `r, g, b` list, which cannot be derived from a design token: CSS has no operation that splits a `var()` colour (relative colour syntax and `color-mix()` return colours) and Sass never sees the runtime value — hence the literal triplets in `alisios.scss`. Miss one and Bootstrap's own dark-mode value leaks in even with the light theme forced. |
 | OSMCha login → 401 | the `django` override rewrites `api.openstreetmap.org` → `OSM_INTERNAL_URL` with sed (requires `user: root`). |
