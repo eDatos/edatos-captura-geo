@@ -2,11 +2,13 @@
 # Para TODO el entorno (osmcha + custom-osm) con un comando. Los datos persisten en
 # named volumes salvo que pases -v/--volumes.
 #
-#   ./down.sh              # para ambos stacks (datos conservados)
-#   ./down.sh -v           # para y BORRA los named volumes (obliga a re-sembrar adiffs)
-#   ./down.sh prod -v      # idem para otro entorno
+# Se lanza desde la raíz del repo:
+#   bash etc/scripts/bash/down.sh              # para ambos stacks (datos conservados)
+#   bash etc/scripts/bash/down.sh -v           # para y BORRA los named volumes (re-sembrar adiffs)
+#   bash etc/scripts/bash/down.sh prod -v      # idem para otro entorno
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
 
 ENV_NAME="local"
 EXTRA=()
@@ -26,7 +28,7 @@ ENVF="$(bash "$HERE/resolve-config.sh" "$ENV_NAME" || true)"
 [ -n "$ENVF" ] && [ -f "$ENVF" ] && EF=(--env-file "$ENVF")
 
 echo "[down] parando osmcha..."
-( cd "$HERE/osmcha-django" && docker compose "${EF[@]}" -p osmcha    -f docker-compose.yml -f override.local.yml down "${EXTRA[@]}" )
+( cd "$ROOT/osmcha-django" && docker compose "${EF[@]}" -p osmcha    -f docker-compose.yml -f override.local.yml down "${EXTRA[@]}" )
 echo "[down] parando custom-osm..."
-( cd "$HERE/osm-seed"      && docker compose "${EF[@]}" -p custom-osm -f compose/web.yml -f compose/override.local.yml down "${EXTRA[@]}" )
+( cd "$ROOT/osm-seed"      && docker compose "${EF[@]}" -p custom-osm -f compose/web.yml -f compose/override.local.yml down "${EXTRA[@]}" )
 echo "[down] hecho."

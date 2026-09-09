@@ -2,15 +2,17 @@
 # Levanta TODO el entorno (custom-osm + osmcha) con un comando, renderizando la
 # configuración del entorno elegido (deploy.env[.<entorno>]) sobre las plantillas .dev.*.
 #
-#   ./up.sh                # usa deploy.env.local (o deploy.env si no hay sufijo)
-#   ./up.sh prod           # usa deploy.env.prod
-#   ./up.sh local --build  # reconstruye imágenes con el código actual de los submódulos
-#   ./up.sh local --dev    # arranca el web en modo desarrollo (hot-reload de HTML/CSS)
+# Se lanza desde la raíz del repo:
+#   bash etc/scripts/bash/up.sh                # usa deploy.env.local (o deploy.env si no hay sufijo)
+#   bash etc/scripts/bash/up.sh prod           # usa deploy.env.prod
+#   bash etc/scripts/bash/up.sh local --build  # reconstruye con el código actual de los submódulos
+#   bash etc/scripts/bash/up.sh local --dev    # arranca el web en desarrollo (hot-reload HTML/CSS)
 #
 # No modifica ningún fichero upstream: los puertos se sobreescriben con !override en los
 # override.local.yml propios y se interpolan vía --env-file.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
 
 ENV_NAME="local"
 DO_BUILD=0
@@ -43,10 +45,10 @@ render() {  # render <plantilla> <salida>
   sed "${args[@]}" "$tmpl" > "$out"
 }
 
-render "$HERE/osm-seed/envs/.dev.web" "$HERE/osm-seed/envs/.env.web"
-render "$HERE/osm-seed/envs/.dev.db"  "$HERE/osm-seed/envs/.env.db"
-cp -f  "$HERE/osm-seed/envs/.dev.db-utils" "$HERE/osm-seed/envs/.env.db-utils"
-render "$HERE/osmcha-django/.dev.osmcha" "$HERE/osmcha-django/.env"
+render "$ROOT/osm-seed/envs/.dev.web" "$ROOT/osm-seed/envs/.env.web"
+render "$ROOT/osm-seed/envs/.dev.db"  "$ROOT/osm-seed/envs/.env.db"
+cp -f  "$ROOT/osm-seed/envs/.dev.db-utils" "$ROOT/osm-seed/envs/.env.db-utils"
+render "$ROOT/osmcha-django/.dev.osmcha" "$ROOT/osmcha-django/.env"
 echo "[up] .env* renderizados desde las plantillas .dev.*"
 
 CUSTOM=(docker compose --env-file "$ENVF" -p custom-osm -f compose/web.yml -f compose/override.local.yml)
@@ -65,16 +67,16 @@ if [ "$DO_BUILD" -eq 1 ]; then
 fi
 
 echo "[up] levantando custom-osm..."
-( cd "$HERE/osm-seed"      && "${CUSTOM[@]}" "${UP_ARGS[@]}" )
+( cd "$ROOT/osm-seed"      && "${CUSTOM[@]}" "${UP_ARGS[@]}" )
 echo "[up] levantando osmcha..."
-( cd "$HERE/osmcha-django" && "${OSMCHA[@]}" "${UP_ARGS[@]}" )
+( cd "$ROOT/osmcha-django" && "${OSMCHA[@]}" "${UP_ARGS[@]}" )
 
 # EDATOS-5806: el nginx del frontend de osmcha resuelve la IP del contenedor 'django' al arrancar y la cachea.
 # Con --build, el contenedor django se recrea (nueva IP) pero el frontend no, así que se queda con la
 # IP vieja y /api responde 502. Forzamos que el frontend vuelva a resolver.
 if [ "$DO_BUILD" -eq 1 ]; then
   echo "[up] refrescando el frontend de osmcha (re-resolver 'django')..."
-  ( cd "$HERE/osmcha-django" && "${OSMCHA[@]}" restart frontend >/dev/null 2>&1 || true )
+  ( cd "$ROOT/osmcha-django" && "${OSMCHA[@]}" restart frontend >/dev/null 2>&1 || true )
 fi
 
 cat <<EOF

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Semilla IDEMPOTENTE del pipeline de augmented diffs (osmdbt + osmx). Pasos de UNA vez por
-# despliegue (rehacer tras 'down -v'). Requiere el stack custom-osm ya levantado (./up.sh).
+# despliegue (rehacer tras 'down -v'). Requiere el stack custom-osm ya levantado (up.sh).
 #
-#   ./bootstrap-adiff.sh           # entorno local
-#   ./bootstrap-adiff.sh prod      # otro entorno
+#   bash etc/scripts/bash/bootstrap-adiff.sh           # entorno local
+#   bash etc/scripts/bash/bootstrap-adiff.sh prod      # otro entorno
 set -euo pipefail
 # EDATOS-5926: docker exec POR ETIQUETA de compose (no 'compose --env-file exec') y sin conversión de
 # rutas MSYS, para que las rutas de contenedor (/osmdbt, /mnt/...) sobrevivan bajo Git Bash en Windows.
@@ -12,7 +12,7 @@ ENV_NAME="${1:-local}"
 
 cid() { docker ps -q -f "label=com.docker.compose.project=custom-osm" -f "label=com.docker.compose.service=$1" | head -n1; }
 DB="$(cid db)"; RJ="$(cid replication-job)"; AB="$(cid adiff-builder)"
-[ -n "$DB" ] && [ -n "$RJ" ] && [ -n "$AB" ] || { echo "ERROR: el stack custom-osm no está levantado (bash up.sh $ENV_NAME)."; exit 1; }
+[ -n "$DB" ] && [ -n "$RJ" ] && [ -n "$AB" ] || { echo "ERROR: el stack custom-osm no está levantado (bash etc/scripts/bash/up.sh $ENV_NAME)."; exit 1; }
 
 # Credenciales de la apidb desde el propio contenedor db (fuente de verdad del stack en marcha).
 APIDB_NAME="$(docker exec "$DB" printenv POSTGRES_DB)"

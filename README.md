@@ -48,6 +48,17 @@ Comprueba que los 8 módulos están en su commit fijado (sin prefijo `+`/`-`):
 git submodule status
 ```
 
+Y configura los 8 clones (una vez): añade el remoto `upstream` = repo oficial de GitHub —el clonado
+solo crea `origin`, y sin `upstream` no se puede rebasar sobre el upstream, que es el principio
+inviolable del proyecto— y fija el `core.autocrlf` que necesita `openstreetmap-cgimap`:
+
+```bash
+bash etc/scripts/bash/setup-submodules.sh     # sin Git Bash: etc\scripts\cmd\setup-submodules.cmd
+```
+
+Es idempotente y no toca el checkout de los submódulos, así que se puede relanzar en cualquier
+momento, incluso a mitad de un evolutivo.
+
 ---
 
 ## 2. Configurar el entorno
@@ -107,10 +118,12 @@ CAS; esta última es opcional). Comprueba que existan antes de arrancar.
 
 ## 3. Primer arranque (construye las imágenes)
 
-Desde la raíz del repo:
+Los scripts viven en `etc/scripts/bash/` (los nativos de Windows, en `etc/scripts/cmd/`) y se lanzan
+siempre **desde la raíz del repo**: resuelven la raíz a partir de su propia ubicación, así que la
+ruta es solo la invocación, no un `cd`.
 
 ```bash
-bash up.sh local --build
+bash etc/scripts/bash/up.sh local --build
 ```
 
 `up.sh local --build`:
@@ -121,7 +134,7 @@ bash up.sh local --build
    `openstreetmap-cgimap`), igual que `osmcha-django`/`osmcha-frontend`/`osmx-adiff-builder`,
 4. imprime las URLs al terminar.
 
-En arranques posteriores (sin cambios de código) basta `bash up.sh` (sin `--build`).
+En arranques posteriores (sin cambios de código) basta `bash etc/scripts/bash/up.sh` (sin `--build`).
 
 ---
 
@@ -130,7 +143,7 @@ En arranques posteriores (sin cambios de código) basta `bash up.sh` (sin `--bui
 **Una vez por despliegue** (y de nuevo tras `down.sh -v`), con el stack `custom-osm` ya levantado:
 
 ```bash
-bash bootstrap-adiff.sh local
+bash etc/scripts/bash/bootstrap-adiff.sh local
 ```
 
 Es **idempotente**: crea el `state.txt` inicial del feed por minuto (osmdbt) y siembra el espejo
@@ -191,7 +204,7 @@ El acceso a OSM y OSMCha se delega en el **CAS corporativo** (Apereo, modo OpenI
 asegurar que el claim `acl` se incluye. (Al ir OSMCha vía OSM, no necesita su propio redirect en el CAS.)
 
 > **Reconstrucción obligatoria:** los cambios viven en el `Gemfile` y en `start.sh` del `web`, así que
-> tras pinchar estos submódulos hay que **`bash up.sh local --build`** (regenera el tarball de código y
+> tras pinchar estos submódulos hay que **`bash etc/scripts/bash/up.sh local --build`** (regenera el tarball de código y
 > resuelve la nueva gema `omniauth_openid_connect`).
 
 **Desactivar CAS (dev local sin CAS):** deja `CAS_OIDC_ISSUER=` vacío (el OSM vuelve al login por
@@ -202,9 +215,9 @@ contraseña) y `OSMCHA_ACCESS_OSM_ROLES=` vacío (OSMCha desactiva el gate de ro
 ## Operación diaria
 
 ```bash
-bash up.sh                  # levantar ambos grupos (datos conservados)
-bash down.sh                # parar ambos grupos (datos conservados en named volumes)
-bash down.sh -v             # parar y BORRAR los volúmenes (hay que re-sembrar: bootstrap-adiff.sh)
+bash etc/scripts/bash/up.sh                  # levantar ambos grupos (datos conservados)
+bash etc/scripts/bash/down.sh                # parar ambos grupos (datos conservados en named volumes)
+bash etc/scripts/bash/down.sh -v             # parar y BORRAR los volúmenes (hay que re-sembrar: bootstrap-adiff.sh)
 ```
 
 Ver estado de los contenedores:
@@ -214,6 +227,9 @@ cd osm-seed      && docker compose -p custom-osm -f compose/web.yml          -f 
 cd osmcha-django && docker compose -p osmcha      -f docker-compose.yml       -f override.local.yml ps
 ```
 
+> Para el ciclo editar → probar → commitear de un cambio de código (y qué relanzar según el fichero
+> que toques), ver "Desarrollar un evolutivo".
+
 ---
 
 ## Otros entornos (p. ej. dominio real con HTTPS)
@@ -221,8 +237,8 @@ cd osmcha-django && docker compose -p osmcha      -f docker-compose.yml       -f
 ```bash
 cp deploy.env.example deploy.env.prod    # crea la config del nuevo entorno
 # rellenar SOLO el bloque EDATOS_CONFIGURATION_* (dónde está el common metadata de ese entorno) y:
-bash up.sh prod
-bash bootstrap-adiff.sh prod
+bash etc/scripts/bash/up.sh prod
+bash etc/scripts/bash/bootstrap-adiff.sh prod
 ```
 
 Los valores del entorno no van en ese fichero, sino en la tabla `tb_data_configurations` de **ese**
@@ -258,34 +274,102 @@ La rama de desarrollo de todos los forks es **`develop`**.
 - La columna **Commit upstream base** es el commit de `develop` del que partimos. En la mayoría
   coincide con el commit fijado por el meta-repo; en `osm-seed`, `osmcha-django` y
   `osmx-adiff-builder` el meta-repo fija un commit posterior (base + cambios propios).
-- Commits exactos fijados en el meta-repo: `git submodule status` (o `.gitmodules`).
+- Commits exactos fijados en el meta-repo: `git submodule status`. (`.gitmodules` no guarda commits:
+  solo la ruta, la URL y la rama que sigue `--remote`; ver "Desarrollar un evolutivo".)
 
 ### Desarrollar un evolutivo
 
-El código vive en el submódulo; el meta-repo solo mueve el puntero. Un cambio = **dos commits**:
+El código vive en el submódulo; el meta-repo solo mueve el puntero. **No hace falta commitear para
+probar**: las imágenes se construyen desde el working tree de cada submódulo, con cambios sin
+commitear incluidos.
+
+`.gitmodules` declara `branch = .` en los 8 módulos, así que `--remote` sigue **la rama del mismo
+nombre** que la del meta-repo (en `develop`, el `develop` de cada fork; en `master`, su `master`).
+Solo `--remote` lee esa clave: el clonado, `git submodule update` y el CI usan siempre el **commit
+fijado**, así que el puntero nunca flota. Detalle y alternativas en CLAUDE.md, "Syncing the
+submodules".
+
+**0. Antes de abrir el ticket: `develop` al día.** Tras clonar (o tras cualquier `git pull` del
+meta-repo) los submódulos quedan en detached HEAD, y mezclar ahí deja el resultado colgando, así que
+primero se pasan a la rama:
 
 ```bash
-cd <modulo>                          # tras clonar queda en detached HEAD
-git checkout develop
-# ...editar, commit...
-git push origin develop
-cd .. && git add <modulo> && git commit -m "<modulo> -> <sha>" && git push
+git switch develop && git submodule foreach 'git switch develop'
+git submodule update --remote --merge      # trae lo publicado en el develop de cada fork
 ```
 
-Un evolutivo multi-módulo = ramas en cada submódulo afectado + un único commit en el meta-repo que
-avanza todos los punteros (el MR del meta-repo "ata" los MRs de cada módulo).
+Pruébalo con `bash etc/scripts/bash/up.sh local --build` y, si arranca, commitea los punteros: así el ticket no parte
+de una base vieja.
 
-- Avanzar un módulo a su última versión publicada: `git submodule update --remote --merge <modulo>`
-  y commitear el nuevo puntero.
+**1. Abrir el ticket.** Rama en el meta-repo y, con **el mismo nombre**, en cada módulo que vayas a
+tocar (parte del commit fijado, que es donde ya está el working tree):
+
+```bash
+git switch -c EDATOS-XXXX-Descripcion develop
+git -C <modulo> switch -c EDATOS-XXXX-Descripcion
+```
+
+Créala solo en los módulos que toques. Las 8 (incluidas las vacías) solo compensan si vas a saltar de
+máquina a mitad del ticket antes de consolidar los punteros —el único caso en que `--remote` aporta
+algo dentro de un ticket—; el `foreach` copia el nombre del meta-repo y evita el error de tipeo:
+
+```bash
+git submodule foreach 'git switch -c "$(git -C "$toplevel" symbolic-ref --short HEAD)" && git push -u origin HEAD'
+```
+
+**2. Editar y probar.** Qué relanzar según lo que toques:
+
+| Qué tocas | Qué ejecutar |
+|---|---|
+| `openstreetmap-website/app/views/**` (ERB) o `app/assets/stylesheets/**` (SCSS) | nada, recarga el navegador; requiere `up.sh local --dev` (la primera vez, `--dev --build`) |
+| Cualquier otro Ruby: `app/controllers`, `app/models`, `lib/`, `config/initializers` | `up.sh local --build` — el override de dev solo bind-montea `views`, `stylesheets` y `start.sh` |
+| `Gemfile`, `images/web/Dockerfile`, `images/web/start.sh` | `up.sh local --build` |
+| `openstreetmap-cgimap`, `osmcha-django`, `osmcha-frontend`, `osmx-adiff-builder` | `up.sh local --build` (en `osmcha-django` el bind-mount `.:/app` está eliminado a propósito) |
+| Overrides de compose, plantillas `.dev.*` | `up.sh local` |
+| Un valor del common metadata | `up.sh local` (se re-extrae en cada arranque) |
+
+`--build` reconstruye los dos grupos, pero la caché de Docker solo recompila de verdad el módulo que
+cambiaste, y `up.sh --build` ya reinicia el frontend de OSMCha (evita el 502). Comprueba en
+`:8088` / `:8000` / `:8083` y commitea solo cuando funcione.
+
+**3. Ojo al detached HEAD.** Con `submodule.recurse = true`, cada `git pull`/`git switch` del
+meta-repo re-detacha los 8 módulos al commit fijado. No pierdes commits (siguen colgando de la rama
+del módulo), pero uno hecho sobre detached HEAD se queda huérfano en el siguiente checkout:
+
+```bash
+git submodule foreach -q 'printf "%-24s %s\n" "$name" "$(git symbolic-ref --short -q HEAD || echo DETACHED)"'
+```
+
+**4. Consolidar: un commit por módulo + uno del meta-repo.** Formato del mensaje en CLAUDE.md,
+"Commit message convention".
+
+```bash
+git -C <modulo> commit -am "EDATOS-XXXX - feat(scope): Se añade…" && git -C <modulo> push -u origin HEAD
+git add <modulo1> <modulo2> && git commit -m "EDATOS-XXXX - feat(scope): Se añade…" && git push
+```
+
+Un evolutivo multi-módulo = ramas en cada submódulo afectado + **un único commit** en el meta-repo
+que avanza todos los punteros (el MR del meta-repo "ata" los MRs de cada módulo). Con
+`push.recurseSubmodules = on-demand` el push del meta-repo arrastra los commits de módulo que
+falten, pero solo si el submódulo está en una rama (ver paso 3).
+
+**5. Traer lo último de `develop` a mitad de ticket** (no lee `.gitmodules`, así que da igual el
+valor de `branch`):
+
+```bash
+git submodule foreach 'git fetch -q origin && git merge --no-edit origin/develop'
+```
+
+**6. Retomar en otra máquina.** Con los punteros ya commiteados, `git switch <rama>` y
+`git submodule update --init --recursive` reproducen el stack exacto. Si empujaste trabajo de módulo
+**sin** avanzar los punteros, ahí es donde necesitas la rama en los 8 forks y `--remote --merge`.
+
+- `--remote` busca el nombre de rama **literal**, así que falla en los forks donde no exista.
+  `master` y `develop` están en los 8; una rama de ticket, normalmente no.
 - Config recomendada (una vez): `git config --global submodule.recurse true` y
   `git config --global push.recurseSubmodules on-demand`.
-
-### Clonar sin submódulos (alternativa)
-
-Los scripts `clone-repos.cmd` (Windows) / `clone-repos.sh` (Linux/macOS/WSL) clonan cada fork por
-separado (no necesariamente en el commit exacto fijado por el meta-repo) y fijan `upstream` =
-GitHub. Útil si no quieres el superproyecto; para un montaje reproducible usa el clonado con
-submódulos del paso 1.
+- Los remotos `upstream` de los 8 clones los crea `setup-submodules.sh` (paso 1), no el clonado:
+  `.gitmodules` solo define `origin`.
 
 ---
 

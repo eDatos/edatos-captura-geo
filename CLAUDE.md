@@ -20,36 +20,41 @@ brought up with Docker Compose as **two groups** of cooperating containers:
 top-level subfolder (`iD`, `openstreetmap-website`, `openstreetmap-cgimap`, `osm-seed`, `osmcha`,
 `osmcha-django`, `osmcha-frontend`, `osmx-adiff-builder`) is a **git submodule** pinned to a specific
 commit of its ISTAC fork. The application code lives in the submodules; this meta-repo provides
-**orchestration only**: scripts (`up.sh`, `down.sh`, `bootstrap-adiff.sh`, `resolve-config.sh`), the
-client that reads the environment's configuration from the eDatos common metadata (`edatos_config/`,
-`config/deploy_env.py`, `etc/`), and the override/template files that adapt each submodule without
-touching its upstream.
+**orchestration only**: scripts (`setup-submodules.sh`, `up.sh`, `down.sh`, `bootstrap-adiff.sh`,
+`resolve-config.sh`), the client that reads the environment's configuration from the eDatos common
+metadata (`edatos_config/`, `config/deploy_env.py`, `etc/`), and the override/template files that
+adapt each submodule without touching its upstream.
 
 ## Commands
 
-Everything runs from the **repo root** with `bash` (the `.sh` files are LF; on Windows use Git Bash).
+The scripts live in `etc/scripts/bash/` (the Windows-native ones in `etc/scripts/cmd/`) and are
+always run from the **repo root** with `bash` — they resolve it from their own location, so the paths
+below are the invocation, not a `cd`. The `.sh` files are LF; on Windows use Git Bash.
 
 ```bash
+# Once per clone: 'upstream' remote on the 8 submodules + cgimap's core.autocrlf (idempotent)
+bash etc/scripts/bash/setup-submodules.sh
+
 # First boot: build the images from the submodules' current code
-bash up.sh local --build
+bash etc/scripts/bash/up.sh local --build
 
 # Subsequent boots (no code changes)
-bash up.sh                  # equivalent to: up.sh local
+bash etc/scripts/bash/up.sh                  # equivalent to: up.sh local
 
 # Other environment (reads deploy.env.prod)
-bash up.sh prod
+bash etc/scripts/bash/up.sh prod
 
 # Frontend hot-reload: same web in RAILS_ENV=development, edit HTML/CSS live (see "Frontend hot-reload")
-bash up.sh local --dev
+bash etc/scripts/bash/up.sh local --dev
 
 # Seed the augmented-diff pipeline — ONCE per deployment (and after 'down -v').
 # Requires the custom-osm stack already up. It is idempotent.
-bash bootstrap-adiff.sh local
+bash etc/scripts/bash/bootstrap-adiff.sh local
 
 # Stop (data preserved in named volumes)
-bash down.sh
+bash etc/scripts/bash/down.sh
 # Stop and DELETE volumes (forces re-seeding adiffs afterwards)
-bash down.sh -v
+bash etc/scripts/bash/down.sh -v
 
 # Container status of each group
 cd osm-seed      && docker compose -p custom-osm -f compose/web.yml    -f compose/override.local.yml ps
@@ -57,7 +62,7 @@ cd osmcha-django && docker compose -p osmcha      -f docker-compose.yml -f overr
 
 # Configuration (see "How configuration fits together"): resolve it from the common metadata
 # without starting anything — prints the path of the effective env file and writes .runtime/.
-bash resolve-config.sh local
+bash etc/scripts/bash/resolve-config.sh local
 
 # Encrypt a '.password' value for the common metadata (EDatosEncryptor format)
 docker run --rm edatos-config:v1 python -m edatos_config encrypt "la contraseña"
@@ -421,13 +426,49 @@ Where:
 
 - A multi-module evolutivo = branches in each affected submodule + **a single commit** in the
   meta-repo that advances all the pointers.
-- Advance a module to its latest published version: `git submodule update --remote --merge <module>`
-  and commit the new pointer.
+- Advance the modules to what is published on the current branch, then commit the new pointers:
+  `git submodule update --remote --merge` (see "Syncing the submodules" below).
 - Each submodule has `origin` = internal GitLab fork (`git.arte-consultores.com`, group
   `istac/e-capturaGeo`) and `upstream` = official GitHub repo. The URLs in `.gitmodules` are
-  **relative** (`../<repo>.git`).
+  **relative** (`../<repo>.git`) and define **only** `origin`: `upstream` is what makes rebasing onto
+  upstream possible, and it is added once per clone by `setup-submodules.sh`.
 - Recommended config (once): `git config --global submodule.recurse true` and
   `git config --global push.recurseSubmodules on-demand`.
+
+### Syncing the submodules (`branch = .`)
+
+EDATOS-5926: `.gitmodules` declares `branch = .` for the 8 modules, so `submodule update --remote`
+follows **the branch with the same name as the meta-repo's current one** — on `develop` it tracks
+each fork's `develop`, on `master` each fork's `master`. Nothing else reads that key:
+`clone --recursive`, plain `git submodule update` and the CI (`GIT_SUBMODULE_STRATEGY: recursive`)
+always check out the **pinned commit**, so a pointer never floats and `up.sh` is unaffected.
+
+Three gestures, all from the repo root:
+
+```bash
+# The exact stack this meta-repo commit pins (the combination that was built and tested together)
+git submodule update --init --recursive
+
+# What is published on the branch of the current ticket (needs that branch in the 8 forks)
+git submodule update --remote --merge
+
+# The latest develop, merged into each module's current branch (does not read .gitmodules)
+git submodule foreach 'git fetch -q origin && git merge --no-edit origin/develop'
+```
+
+- **Be on a branch inside each module before merging or committing.** `submodule.recurse = true`
+  re-detaches all 8 at the pinned commit on every `git pull`/`git switch` of the meta-repo, and a
+  commit made on a detached HEAD is orphaned by the next checkout:
+  `git submodule foreach 'git switch <branch>'`.
+- `--remote` resolves a **literal** ref name, so it fails on the forks where that branch is missing.
+  `master` and `develop` exist in all 8; a ticket branch normally does not. Either create it
+  everywhere, from each module's pinned commit —
+  `git submodule foreach 'git switch -c "$(git -C "$toplevel" symbolic-ref --short HEAD)" && git push -u origin HEAD'`
+  — or skip `--remote` on ticket branches, as the other two gestures cover the same ground.
+- `.` cannot resolve with the meta-repo in **detached HEAD** (`checkout <tag|sha>`, `git bisect`, the
+  GitLab runner), which are precisely the moments when you want the pins and not the tips. A local
+  override wins over `.gitmodules` if you ever need one:
+  `git config submodule.<module>.branch develop`.
 
 ### Comment budget: two lines, and only when needed
 
@@ -476,8 +517,8 @@ submodules" above).
 `openstreetmap-website` ships its own `.gitattributes` (`eol=lf`), so its working tree is always LF
 regardless of the local `core.autocrlf`. `openstreetmap-cgimap` does not, so on Windows with the
 default `core.autocrlf=true` it can check out CRLF — the same bug class already seen with
-`osmx-adiff-builder` (see Known gotchas). Fix once per clone: `git -C openstreetmap-cgimap config
-core.autocrlf false`.
+`osmx-adiff-builder` (see Known gotchas). Fixed once per clone by `setup-submodules.sh`
+(`git -C openstreetmap-cgimap config core.autocrlf false`).
 
 ## Known gotchas
 

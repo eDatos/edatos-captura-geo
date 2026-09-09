@@ -2,11 +2,11 @@
 # EDATOS-5926: resuelve la configuración desde el common metadata y escribe
 # .runtime/deploy.env.<entorno>, cuya ruta imprime por STDOUT. Ver CLAUDE.md.
 #
-#   ENVF="$(bash resolve-config.sh local)"
+#   ENVF="$(bash etc/scripts/bash/resolve-config.sh local)"
 #
 # Se resuelve SIEMPRE contra la tabla: nunca se reutiliza lo extraído en una ejecución previa.
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 
 IMAGE="edatos-config:v1"
 
@@ -15,11 +15,11 @@ case "$ENV_NAME" in
   -*) echo "opción desconocida: $ENV_NAME" >&2; exit 2 ;;
 esac
 
-ENVF="$HERE/deploy.env.$ENV_NAME"
-[ -f "$ENVF" ] || ENVF="$HERE/deploy.env"
+ENVF="$ROOT/deploy.env.$ENV_NAME"
+[ -f "$ENVF" ] || ENVF="$ROOT/deploy.env"
 if [ ! -f "$ENVF" ]; then
-  echo "ERROR: no existe $HERE/deploy.env.$ENV_NAME ni $HERE/deploy.env" >&2
-  echo "Crea uno:  cp \"$HERE/deploy.env.example\" \"$HERE/deploy.env.$ENV_NAME\"" >&2
+  echo "ERROR: no existe $ROOT/deploy.env.$ENV_NAME ni $ROOT/deploy.env" >&2
+  echo "Crea uno:  cp \"$ROOT/deploy.env.example\" \"$ROOT/deploy.env.$ENV_NAME\"" >&2
   exit 1
 fi
 
@@ -37,18 +37,18 @@ if [ -z "${EDATOS_CONFIGURATION_DB_URL:-}" ] \
   exit 1
 fi
 
-mkdir -p "$HERE/.runtime"
+mkdir -p "$ROOT/.runtime"
 
-# Build context = this folder, not the repo root (which would drag in the 8 submodules).
+# Build context = etc/edatos-config, not the repo root (which would drag in the 8 submodules).
 echo "[config] resolviendo parámetros desde el common metadata..." >&2
-( cd "$HERE/etc/edatos-config" && docker build -q -t "$IMAGE" . >/dev/null )
+( cd "$ROOT/etc/edatos-config" && docker build -q -t "$IMAGE" . >/dev/null )
 
 # pwd -W gives the Windows path under Git Bash; MSYS_NO_PATHCONV keeps it from rewriting /app.
-HOST_REPO="$(cd "$HERE" && { pwd -W 2>/dev/null || pwd; })"
+HOST_REPO="$(cd "$ROOT" && { pwd -W 2>/dev/null || pwd; })"
 
 # The container only reads: the host writes the file, umask 077 because it holds secrets.
-OUT="$HERE/.runtime/deploy.env.$ENV_NAME"
-TMP="$HERE/.runtime/.deploy.env.$ENV_NAME.tmp"
+OUT="$ROOT/.runtime/deploy.env.$ENV_NAME"
+TMP="$ROOT/.runtime/.deploy.env.$ENV_NAME.tmp"
 umask 077
 if MSYS_NO_PATHCONV=1 docker run --rm \
      -v "$HOST_REPO:/app:ro" -w /app \
