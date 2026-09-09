@@ -141,8 +141,8 @@ re-extracts from the table — `down.sh` and `bootstrap-adiff.sh` too — so a s
 table is unreachable it stops the stack anyway, without `--env-file`.
 
 Consequence for local work: there is no offline mode. Point `deploy.env.local` at a common metadata
-seeded with `02-edatos-captura-geo-import-data-dev.sql`, which holds exactly the Docker Desktop
-values (localhost, `host.docker.internal`).
+seeded with `01-edatos-captura-geo-import-data.sql`, filling its `FILL_*` with the Docker Desktop
+values (`localhost`, `host.docker.internal`, the published ports).
 
 ### The client (`edatos_config/` + `config/deploy_env.py`)
 
@@ -167,7 +167,7 @@ values (localhost, `host.docker.internal`).
 ### Platform-wide keys (not ours to seed)
 
 Three values come from keys the whole platform shares, defined by `edatos-core-utils` and read with
-`unprefixed()`. Our seed scripts **deliberately omit them**, exactly as `edatos-registries` does:
+`unprefixed()`. Our seed script **deliberately omits them**, exactly as `edatos-registries` does:
 
 | Shared key | Variable | Notes |
 |---|---|---|
@@ -177,12 +177,13 @@ Three values come from keys the whole platform shares, defined by `edatos-core-u
 
 ### Seeding the table
 
-`etc/db/common-metadata/postgresql/01-create/` holds the two scripts, same folder layout as
-`edatos-registries` and `ipc-calculator`: `01-edatos-captura-geo-import-data.sql` (template with
-`FILL_*` and a commented `-- Ejemplo DESARROLLO:` insert under each key) and
-`02-edatos-captura-geo-import-data-dev.sql` (the development values). Both are **run by hand** by
-whoever administers the common metadata, are single-shot (plain inserts abort on a duplicate key),
-and never by `up.sh`: this repo only reads.
+`etc/db/common-metadata/postgresql/01-create/` holds the script, same folder layout as
+`edatos-registries` and `ipc-calculator`: `01-edatos-captura-geo-import-data.sql`, a template with
+`FILL_*` and a commented `-- Ejemplo DESARROLLO:` insert under each key. It is **run by hand** by
+whoever administers the common metadata, is single-shot (plain inserts abort on a duplicate key),
+and never by `up.sh`: this repo only reads. Environment-specific values (local included) are filled
+in on the spot, not versioned here: the table is the source of truth, and credentials never enter
+the repo.
 
 Encrypt a `.password` value (the only keys that travel encrypted, per platform convention — OAuth
 and OIDC secrets are stored plain, as in `edatos-registries`):

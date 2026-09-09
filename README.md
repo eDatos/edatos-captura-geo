@@ -88,16 +88,15 @@ obligatoria o la tabla no responde, `up.sh` aborta **antes de levantar nada**, d
 
 ### Sembrar la tabla
 
-Hay dos scripts en `etc/db/common-metadata/postgresql/01-create/`, con la misma estructura que
+En `etc/db/common-metadata/postgresql/01-create/` hay un script, con la misma estructura que
 `edatos-registries`, que ejecuta a mano quien administre el common metadata (este repo sólo lee):
+`01-edatos-captura-geo-import-data.sql`, una plantilla con `FILL_*` y, bajo cada clave, el valor de
+**DESARROLLO** comentado.
 
-| Script | Para qué |
-|---|---|
-| `01-edatos-captura-geo-import-data.sql` | plantilla con `FILL_*`; bajo cada clave, el valor de **DESARROLLO** comentado |
-| `02-edatos-captura-geo-import-data-dev.sql` | los valores del montaje **local** (Docker Desktop): localhost, `host.docker.internal`, puertos publicados |
-
-Como no hay modo offline, para trabajar en local necesitas un common metadata alcanzable con el
-segundo script cargado.
+Los valores de cada entorno se rellenan al ejecutarlo y no se versionan aquí: la tabla es la fuente
+de la verdad y las credenciales no entran en el repo. Como no hay modo offline, para trabajar en
+local necesitas un common metadata alcanzable con ese script cargado y los `FILL_*` puestos a los
+valores de Docker Desktop (`localhost`, `host.docker.internal` y los puertos publicados).
 
 Tres claves son **de la plataforma** y este repo no las siembra, porque las comparten todas las
 aplicaciones de eDatos: `metamac.navbar.url` (barra de navegación), `metamac.app.style.css.url`
