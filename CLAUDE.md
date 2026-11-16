@@ -47,6 +47,10 @@ bash etc/scripts/bash/up.sh prod
 # Frontend hot-reload: same web in RAILS_ENV=development, edit HTML/CSS live (see "Frontend hot-reload")
 bash etc/scripts/bash/up.sh local --dev
 
+# EDATOS-5941: + single-origin proxy on :8090 with the deployment path prefixes (needs public URLs
+# with a path in the common metadata; see README.md, "Validar el prefijo en local")
+bash etc/scripts/bash/up.sh local --build --prefix
+
 # Seed the augmented-diff pipeline — ONCE per deployment (and after 'down -v').
 # Requires the custom-osm stack already up. It is idempotent.
 bash etc/scripts/bash/bootstrap-adiff.sh local
@@ -168,6 +172,16 @@ values (`localhost`, `host.docker.internal`, the published ports).
   port inside the compose network are pinned by the (unversioned) `.dev.db` template.
 - The client runs in a throwaway container built from `etc/edatos-config/Dockerfile`, so no host
   Python is needed. It mounts the repo read-only and writes to stdout.
+- **Container mode (EDATOS-5941).** `--target=<service>` (`web`, `cgimap`, `changeset-replication`,
+  `replication`, `osmcha-api`) prints `export VAR='value'` lines with the names **the container**
+  reads. That `TARGETS` table is the versioned copy of the renaming the gitignored `.dev.*` templates
+  do locally (`APIDB_*` → `POSTGRES_*`, `OSMCHA_DB_*` → `PG*`, `OSMCHA_PUBLIC_URL` → `OSMCHA_URL` +
+  `OAUTH_REDIRECT_URI`, …), plus host/port from the JDBC URLs and the path prefixes derived from the
+  public URLs. Each target reads only its own keys; `--target=all --check` validates them all.
+  `CONTAINER_PROPERTIES` holds the four keys only Swarm reads (`osm.secret_key_base.password`,
+  `osmcha.secret_key.password`, `osm.replication.username|password`), so local `up.sh` neither emits
+  nor requires them. The only addition to `deploy.env` is `OSM_BASE_PATH`/`OSMCHA_BASE_PATH`, derived
+  from the public URLs (empty locally). See "Deployment (Swarm)".
 
 ### Platform-wide keys (not ours to seed)
 
@@ -315,6 +329,73 @@ so the internal URL must include that port). The `django` override rewrites with
 `api.openstreetmap.org` URLs in the `social_core` backend to point them at `OSM_SERVER_URL` (that is
 why that service runs as `user: root`). **On a real domain with HTTPS, `OSM_INTERNAL_URL == OSM_PUBLIC_URL`** and this split
 disappears (see the header of `deploy.env.example`).
+
+## Deployment (Swarm) — EDATOS-5941
+
+Deployed environments (only `arte/dev` so far) run the stack `captura-geo` on Docker Swarm through the
+platform convention: `sistemas` (`gitlab-ci/.gitlab-ci-e-capturageo.yml`) builds and pushes the images
+and triggers `edatos-stack`, which renders `captura-geo-compose.yml.j2` and runs `docker stack deploy`.
+The full plan, with every decision and its reason, is `EDATOS-5941-plan-despliegue.md`.
+
+- **Configuration is resolved inside each container.** The only thing Swarm hands over is the
+  pointer to the common metadata, a `docker config` mounted at `/run/configs/captura-geo-bootstrap.env`.
+  `config/with-config.sh` (the `ENTRYPOINT` of web, cgimap, changeset-replication and replication, and
+  the `entrypoint:` of django/fetcher in the template) sources it, runs
+  `python -m config.deploy_env --target=$EDATOS_CONFIG_TARGET` from `/opt/edatos-config` and `exec`s
+  the original command. Without that file (local Compose) it just `exec`s, so local is unchanged.
+  The resolver reaches the images as two narrow named build contexts, `edatoscfg=config` and
+  `edatoslib=edatos_config`, declared in the local compose files too. Healthchecks do **not** see the
+  resolved variables: they must not depend on `POSTGRES_*` (hence `pgrep`, not `liveness.sh`).
+- **Path prefix.** In arte the OSM lives under `/cuestionarios-geoespaciales` and OSMCha under
+  `/cuestionarios-geoespaciales-internal`. The prefix is the path of `osm.public_url` /
+  `osmcha.public_url` (`OSM_BASE_PATH` / `OSMCHA_BASE_PATH`, empty at the root, so local is unchanged).
+  It has **three owners that must agree**: the inventory (Traefik; passed as `EXPECTED_BASE_PATH`, the
+  resolver aborts on a mismatch), the common metadata, and the `web` image, whose assets are compiled
+  for one prefix (`--build-arg RAILS_RELATIVE_URL_ROOT`, set in the `sistemas` pipeline; `start.sh`
+  refuses to serve under another one). How each piece honours it:
+  - **OSM.** `start.sh` renders `/etc/apache2/edatos-base-path.conf` (included by `production.conf`):
+    Passenger sub-URI (`Alias` + `PassengerBaseURI`) and prefixed copies of the CGImap rules that strip
+    the prefix, plus `ProxyFCGISetEnvIf` on `REQUEST_URI` (CGImap routes by it), so CGImap is unchanged.
+    Rails gets `RAILS_RELATIVE_URL_ROOT`; the JS reads the prefix per request (`data-base-path` on
+    `<head>`) through `OSM.path()` / `OSM.unprefix()` in `osm.js.erb`. `OSM.Router` matches app paths
+    without the prefix and writes history with it; every other root-relative URL goes through
+    `OSM.path()`. iD derives its API root from its own URL (`<prefix>/id`).
+  - **OSMCha.** Traefik strips the prefix. The SPA is built with Vite `base: './'`, gets
+    `<base href>` from `docker/90-write-env-to-json.sh` and a router `basename`; Django re-adds it
+    (`config/settings/edatos_base_path.py`: `FORCE_SCRIPT_NAME`, `STATIC_URL`, cookie paths).
+  - **Upstream files touched.** JS cannot be `prepend`ed, so this is the one evolutivo that edits
+    upstream JS: the logic is concentrated in `OSM.path`/`OSM.Router` and each change is a mechanical
+    `OSM.path(...)`. After every upstream sync run `bash etc/scripts/bash/check-root-paths.sh`, which
+    fails on new root-relative literals. The work was done on the pre-sync base and will need a pass
+    after the sync.
+- **Databases** live outside the stack, in a dedicated PostgreSQL instance (both DBs, one host:port,
+  `wal_level=logical`, `osm-logical`, PostGIS). Every script now honours `POSTGRES_PORT`/`PGPORT`.
+  osmdbt runs as its own `REPLICATION` role (`osm.replication.*`), never as the apidb owner.
+- **OSMCha** runs `config.settings.edatos_production` (upstream production + mandatory
+  `DJANGO_SECRET_KEY`, `osmchadjango/users/backends.py` instead of the `sed` over `social_core`, prefix
+  in `FORCE_SCRIPT_NAME`/`STATIC_URL`/cookie paths) and `compose/django/edatos-start.sh`
+  (`django`: migrate + `collectstatic --clear` + gunicorn; `fetcher`: loop with a heartbeat file).
+  `config.settings.edatos` stays for local.
+- **Rails secret.** `SECRET_KEY_BASE` comes from `osm.secret_key_base.password`; the key baked into the
+  image by the build is no longer what signs sessions in Swarm.
+- **`www.` redirect** of `production.conf` is now opt-in (`WWW_REDIRECT=true` → `-DWWW_REDIRECT`): on
+  the shared domain it would 301 every request to a host that does not exist.
+- **Adiff seed** runs from the entrypoints when `ADIFF_SEED=true` (Swarm only; locally it is still
+  `bootstrap-adiff.sh`): `replication-job` writes `state.txt` and dumps the apidb to
+  `/mnt/osmx/seed.osm.pbf` + `seed.osm.pbf.done` (with the `sequenceNumber`); `adiff-builder` waits for
+  that sentinel, expands, pins the sequence and writes `planet.osmx.done`.
+- **Reseeding** (lost `minute/`, `osmx/` or `adiff/`, a restored apidb or an invalidated slot): the three
+  directories are one unit. Stop `replication` and `adiff-builder`, empty the three directories, drop
+  the slot (`SELECT pg_drop_replication_slot('osm_repl')`), and restart both: the entrypoints reseed.
+  Changesets before the seed keep no adiff.
+- **Re-reading the common metadata**: `docker service update --force edatos_captura_geo_<svc>`; a
+  redeploy with an unchanged spec does not restart tasks. Rotating a secret = change its row, then force
+  the services that read it (`web` for the Rails/OAuth/CAS keys, `django`+`fetcher` for OSMCha's,
+  `replication` for the replication role).
+- **Before enabling the stack in another client**: a node variable for `node_constraint` and the
+  directories on that node, the mirrored images promoted there, its own dedicated instance, that
+  client's HAProxy/`paths.map`, Traefik without TLS in istac/ibestat/riojastat (trust of
+  `X-Forwarded-Proto`), and `*_apps_path` concatenated into the seeded `public_url`s.
 
 ## Authentication via CAS (OIDC) — EDATOS-5806
 
