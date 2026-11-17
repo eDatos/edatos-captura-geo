@@ -442,10 +442,10 @@ un proxy efímero que da un único origen (`http://localhost:8090`) con las mism
    y `--prefix` levanta además el proxy (servicio `prefix-proxy`, profile `prefix` de
    `osm-seed/compose/override.local.yml`), que toma los prefijos y los puertos de la misma
    configuración. Navegar por `http://localhost:8090/cuestionarios-geoespaciales/`.
-4. Comprobar: home, `/edit` (iD carga **y guarda**), `/api/0.6/map` servido por CGImap, ningún 404 en
+3. Comprobar: home, `/edit` (iD carga **y guarda**), `/api/0.6/map` servido por CGImap, ningún 404 en
    la pestaña de red, recarga de enlaces profundos (`/history`, `/changesets/<id>` de OSMCha),
    login/logout CAS, admin de Django con estilos y el mapa antes/después de OSMCha.
-5. Quitar el path de las URLs y `bash etc/scripts/bash/up.sh local --build` (sin `--prefix`, que
+4. Quitar el path de las URLs y `bash etc/scripts/bash/up.sh local --build` (sin `--prefix`, que
    además retira el proxy); repetir las comprobaciones en la raíz.
 
 ---
