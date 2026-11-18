@@ -1,0 +1,27 @@
+# EDATOS-5941: Traefik's routing in arte: the OSM keeps its prefix (Passenger serves it), while
+# OSMCha and the adiffs get it stripped (trailing "/" in proxy_pass). nginx picks the longest prefix.
+server {
+  listen 80;
+  # Relative Location headers: absolute ones would carry the container's port 80, not the host's.
+  absolute_redirect off;
+  client_max_body_size 50m;
+  proxy_read_timeout 300s;
+  proxy_set_header Host $http_host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+  location ${OSMCHA_PREFIX}/ {
+    proxy_pass http://host.docker.internal:${OSMCHA_PORT}/;
+  }
+  location ${OSM_PREFIX}/adiff/ {
+    proxy_pass http://host.docker.internal:${ADIFF_PORT}/;
+  }
+  location ${OSM_PREFIX}/ {
+    proxy_pass http://host.docker.internal:${WEB_PORT};
+  }
+  location = ${OSM_PREFIX} {
+    return 302 ${OSM_PREFIX}/;
+  }
+  location = ${OSMCHA_PREFIX} {
+    return 302 ${OSMCHA_PREFIX}/;
+  }
+}

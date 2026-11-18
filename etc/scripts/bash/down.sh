@@ -30,5 +30,5 @@ ENVF="$(bash "$HERE/resolve-config.sh" "$ENV_NAME" || true)"
 echo "[down] parando osmcha..."
 ( cd "$ROOT/osmcha-django" && docker compose "${EF[@]}" -p osmcha    -f docker-compose.yml -f override.local.yml down "${EXTRA[@]}" )
 echo "[down] parando custom-osm..."
-( cd "$ROOT/osm-seed"      && docker compose "${EF[@]}" -p custom-osm -f compose/web.yml -f compose/override.local.yml down "${EXTRA[@]}" )
+( cd "$ROOT/osm-seed"      && docker compose "${EF[@]}" -p custom-osm -f compose/web.yml -f compose/override.local.yml --profile prefix down "${EXTRA[@]}" )
 echo "[down] hecho."

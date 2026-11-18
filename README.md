@@ -384,26 +384,69 @@ git submodule foreach 'git fetch -q origin && git merge --no-edit origin/develop
 
 ## Integración continua (CI)
 
-> El `.gitlab-ci.yml` de este montaje **se define en un proyecto externo** (no vive en este repo).
-> Esta nota es para quien configure esa pipeline.
+> EDATOS-5941: el pipeline **no vive en este repo** sino en `sistemas`:
+> `gitlab-ci/.gitlab-ci-e-capturageo.yml`. Construye las 8 imágenes, espeja `memcached` y `redis` en
+> `docker.arte-consultores.com/edatos` y dispara el despliegue del stack `captura-geo` en `edatos-stack`.
 
-Como este es un **superproyecto con submódulos**, para que el runner haga checkout de los 8 módulos
-en sus commits fijados, la configuración de CI debe incluir (a nivel de pipeline o de job):
+Ajustes del proyecto GitLab `istac/e-capturaGeo` que el `.yml` no puede hacer por sí mismo:
 
-```yaml
-variables:
-  GIT_SUBMODULE_STRATEGY: recursive     # clona los 8 submódulos en el commit fijado
-  GIT_SUBMODULE_FORCE_HTTPS: "true"     # usa el CI_JOB_TOKEN sobre el HTTPS interno
-  # GIT_SUBMODULE_DEPTH: 1              # opcional: acelera el checkout
-```
+1. *Settings → CI/CD → CI/CD configuration file* =
+   `gitlab-ci/.gitlab-ci-e-capturageo.yml@istac/sistemas`. Sin `:refname` se lee de `master` de
+   `sistemas`; para probar antes de fusionar ese MR, añadir `:EDATOS-5941-IC_OSM_y_OSMCha` y quitarlo al
+   fusionar. Activarlo **solo cuando el fichero exista** en la rama apuntada.
+2. **Job token**: el pipeline corre en este meta-repo, y las URLs de `.gitmodules` son relativas, así
+   que en **cada uno de los 8 forks**, *Settings → CI/CD → Job token permissions (allowlist)* → añadir
+   `istac/e-capturaGeo`. Quien empuja necesita además lectura en los forks.
+3. Variables visibles en el proyecto: `SISTEMAS_ACCESS_TOKEN`, `ARTE_DOCKER_REGISTRY_PASS`,
+   `SSH_PRIVATE_KEY`; y permiso del usuario para crear pipelines en `master` de `edatos-stack`.
 
-Además, como las URLs de los submódulos son **relativas** (`../<repo>.git`) y apuntan a los forks
-hermanos del grupo `istac/e-capturaGeo`, el **CI job token** del proyecto que ejecute la pipeline
-debe estar autorizado a leer este meta-repo y cada fork: en `e-capturaGeo` **y** en los 8 forks,
-*Settings → CI/CD → Job token permissions (allowlist)* → añadir el proyecto de CI externo.
+Los submódulos se clonan **solo en los jobs de imagen** (`GIT_SUBMODULE_STRATEGY: recursive`,
+`GIT_SUBMODULE_FORCE_HTTPS`, `GIT_SUBMODULE_DEPTH: 1` y `GIT_SUBMODULE_PATHS` por imagen). Las ramas:
+en `develop` build y trigger son automáticos; en las demás, manuales; en `master`, manuales con
+`.release_rules_template`. La versión es `1.0.0-<fecha>-<IID>-SNAPSHOT` en ramas y sin `-SNAPSHOT` en
+`master`. El iD que se empaqueta es el `iD/dist` **commiteado** del submódulo: un cambio en
+`iD/modules/**` exige regenerarlo y commitearlo antes.
 
-Sin esas dos cosas, el runner clona el meta-repo pero deja los submódulos vacíos, o falla al
-autenticar contra los forks.
+## Despliegue en Docker Swarm (arte/dev)
+
+EDATOS-5941. Resumen operativo; el diseño y los porqués están en `CLAUDE.md`, "Deployment (Swarm)".
+
+- **Orden del primer despliegue** (no es automático): (0) instancia PostgreSQL dedicada con la apidb y
+  la BD de OSMCha, claves sembradas, cliente CAS, MR de `sistemas` fusionado y HAProxy desplegado;
+  (1) publicar las 10 imágenes con el pipeline; (2) **solo entonces** fusionar el alta en
+  `edatos-stack` (antes, el 404 de una imagen rompe `prepare deployment` de toda la plataforma);
+  (3) lanzar `prepare deployment` a mano con `TARGET_STACK=captura-geo`; (4) `deploy develop`.
+- **Releer el common metadata** tras cambiar una fila: en el manager,
+  `docker service update --force edatos_captura_geo_<servicio>`.
+- **Cambiar el puntero o la plantilla de la config**: subir `captura_geo.bootstrap_env_version` por
+  encima del mayor del historial y relanzar con `TARGET_STACK=captura-geo`.
+- **Antes de desplegar una versión con migraciones**: respaldo lógico de la apidb y de la BD de
+  OSMCha (`web` y `django` migran al arrancar y usan `failure_action: pause`).
+- **Restricción de nodo**: todos los servicios caen en el mismo nodo (`captura_geo.node_constraint`),
+  porque comparten directorios de `/data/edatos/captura-geo`.
+
+### Validar el prefijo en local
+
+En arte el OSM y OSMCha cuelgan de `/cuestionarios-geoespaciales` y
+`/cuestionarios-geoespaciales-internal` del mismo dominio. Para reproducirlo en local sin Traefik hay
+un proxy efímero que da un único origen (`http://localhost:8090`) con las mismas reglas:
+
+1. En el common metadata **local**, añadir el path a las URLs (y deshacerlo al terminar):
+   `osm.public_url` = `http://localhost:8090/cuestionarios-geoespaciales`,
+   `osm.internal_url` = `http://host.docker.internal:8090/cuestionarios-geoespaciales`,
+   `osmcha.public_url` = `http://localhost:8090/cuestionarios-geoespaciales-internal`,
+   `adiff.public_url` = `http://localhost:8090/cuestionarios-geoespaciales/adiff` y
+   `cas.oidc.redirect_uri` = `http://localhost:8090/cuestionarios-geoespaciales/auth/cas/callback`
+   (registrado también en el CAS de desarrollo).
+2. `bash etc/scripts/bash/up.sh local --build --prefix`: el prefijo se hornea en los assets de `web`
+   y `--prefix` levanta además el proxy (servicio `prefix-proxy`, profile `prefix` de
+   `osm-seed/compose/override.local.yml`), que toma los prefijos y los puertos de la misma
+   configuración. Navegar por `http://localhost:8090/cuestionarios-geoespaciales/`.
+3. Comprobar: home, `/edit` (iD carga **y guarda**), `/api/0.6/map` servido por CGImap, ningún 404 en
+   la pestaña de red, recarga de enlaces profundos (`/history`, `/changesets/<id>` de OSMCha),
+   login/logout CAS, admin de Django con estilos y el mapa antes/después de OSMCha.
+4. Quitar el path de las URLs y `bash etc/scripts/bash/up.sh local --build` (sin `--prefix`, que
+   además retira el proxy); repetir las comprobaciones en la raíz.
 
 ---
 
