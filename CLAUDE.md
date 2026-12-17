@@ -68,7 +68,8 @@ cd osmcha-django && docker compose -p osmcha      -f docker-compose.yml -f overr
 # without starting anything — prints the path of the effective env file and writes .runtime/.
 bash etc/scripts/bash/resolve-config.sh local
 
-# Encrypt a '.password' value for the common metadata (EDatosEncryptor format)
+# Encrypt a '.password' value for the common metadata (EDatosEncryptor format). Any run of
+# resolve-config.sh or up.sh builds the image first, even one that aborts.
 docker run --rm edatos-config:v1 python -m edatos_config encrypt "la contraseña"
 ```
 
@@ -165,13 +166,16 @@ values (`localhost`, `host.docker.internal`, the published ports).
   table plus a line here. Everything is read with `retrieve_*` (**no defaults**): a missing key
   aborts `up.sh` naming the full key, before a single container is touched.
 - Values are emitted **single-quoted**, so a `$` inside a password is not expanded when the file is
-  sourced. The table is expected to hold complete values; it does not interpolate (neither does the
+  sourced. A value containing `'` aborts naming its key: bash needs the `'\''` escape, which
+  `docker compose --env-file` cannot read. The table is expected to hold complete values; it does not interpolate (neither does the
   Java `ConfigurationService`).
 - Two keys hold a **JDBC URL** (`osm.db.url`, `osmcha.db.url`) as the rest of the platform does;
   only the database name is projected onto `APIDB_NAME` / `OSMCHA_DB_NAME`, because the host and
   port inside the compose network are pinned by the (unversioned) `.dev.db` template.
 - The client runs in a throwaway container built from `etc/edatos-config/Dockerfile`, so no host
-  Python is needed. It mounts the repo read-only and writes to stdout.
+  Python is needed. The code is copied in through the named build contexts `edatoscfg=config` and
+  `edatoslib=edatos_config` (as in the Swarm images), and it writes to stdout. `resolve-config.sh`
+  builds the image before any check, so the `encrypt` command works even when that run aborts.
 - **Container mode (EDATOS-5941).** `--target=<service>` (`web`, `cgimap`, `changeset-replication`,
   `replication`, `osmcha-api`) prints `export VAR='value'` lines with the names **the container**
   reads. That `TARGETS` table is the versioned copy of the renaming the gitignored `.dev.*` templates

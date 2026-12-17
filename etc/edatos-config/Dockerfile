@@ -1,5 +1,5 @@
-# EDATOS-5926: runs the common-metadata client. resolve-config.sh mounts the repo read-only at
-# /app, so the code is not copied in. Versions pinned to ipc-calculator's, for interoperability.
+# EDATOS-5926: runs the common-metadata client, copied in from the named contexts edatoscfg/edatoslib
+# (as in the Swarm images). Versions pinned to ipc-calculator's, for interoperability.
 FROM python:3.12-slim
 
 RUN pip install --no-cache-dir \
@@ -7,3 +7,5 @@ RUN pip install --no-cache-dir \
       cryptography==46.0.3
 
 WORKDIR /app
+COPY --from=edatoscfg __init__.py deploy_env.py config/
+COPY --from=edatoslib *.py edatos_config/

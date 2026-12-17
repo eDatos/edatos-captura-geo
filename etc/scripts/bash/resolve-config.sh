@@ -15,6 +15,12 @@ case "$ENV_NAME" in
   -*) echo "opción desconocida: $ENV_NAME" >&2; exit 2 ;;
 esac
 
+# Built before any check, so the encrypt command in the messages below always finds the image.
+# Contexts: etc/edatos-config plus the client's two folders, never the repo root (8 submodules).
+( cd "$ROOT" && docker build -q -t "$IMAGE" \
+    --build-context edatoscfg=config --build-context edatoslib=edatos_config \
+    etc/edatos-config >/dev/null )
+
 ENVF="$ROOT/deploy.env.$ENV_NAME"
 [ -f "$ENVF" ] || ENVF="$ROOT/deploy.env"
 if [ ! -f "$ENVF" ]; then
@@ -39,19 +45,13 @@ fi
 
 mkdir -p "$ROOT/.runtime"
 
-# Build context = etc/edatos-config, not the repo root (which would drag in the 8 submodules).
 echo "[config] resolviendo parámetros desde el common metadata..." >&2
-( cd "$ROOT/etc/edatos-config" && docker build -q -t "$IMAGE" . >/dev/null )
-
-# pwd -W gives the Windows path under Git Bash; MSYS_NO_PATHCONV keeps it from rewriting /app.
-HOST_REPO="$(cd "$ROOT" && { pwd -W 2>/dev/null || pwd; })"
 
 # The container only reads: the host writes the file, umask 077 because it holds secrets.
 OUT="$ROOT/.runtime/deploy.env.$ENV_NAME"
 TMP="$ROOT/.runtime/.deploy.env.$ENV_NAME.tmp"
 umask 077
-if MSYS_NO_PATHCONV=1 docker run --rm \
-     -v "$HOST_REPO:/app:ro" -w /app \
+if docker run --rm \
      -e EDATOS_CONFIGURATION_DB_URL \
      -e EDATOS_CONFIGURATION_DB_USERNAME \
      -e EDATOS_CONFIGURATION_DB_PASSWORD \

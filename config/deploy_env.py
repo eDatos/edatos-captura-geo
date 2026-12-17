@@ -300,17 +300,20 @@ def _read(
     else:
         raw = source.retrieve_property(entry.key)
 
-    # Name the key as stored: the same short key belongs to several applications.
-    stored_key = entry.key if entry.platform else KEY_PREFIX + entry.key
     try:
         if raw and entry.check is not None:
             entry.check(raw)
         return transform(raw) if raw and transform else raw
     except (ValueError, ConfigurationError) as error:
         raise ConfigurationError(
-            f"Configuration property {stored_key} is malformed "
+            f"Configuration property {_stored_key(entry)} is malformed "
             f"for {entry.variable}: {raw!r} ({error})"
         ) from error
+
+
+def _stored_key(entry: Property) -> str:
+    """The key as stored: the same short key belongs to several applications."""
+    return entry.key if entry.platform else KEY_PREFIX + entry.key
 
 
 def render(values: dict[str, str]) -> str:
@@ -319,7 +322,14 @@ def render(values: dict[str, str]) -> str:
     for entry in PROPERTIES:
         if entry.section:
             lines.append(f"\n# --- {entry.section} ---")
-        lines.append(f"{entry.variable}={_quote(values[entry.variable])}")
+        value = values[entry.variable]
+        # This file also goes to `docker compose --env-file`, which cannot read the '\'' escape.
+        if "'" in value:
+            raise ConfigurationError(
+                f"Configuration property {_stored_key(entry)} for {entry.variable} contains "
+                "a single quote ('), which docker compose --env-file cannot read"
+            )
+        lines.append(f"{entry.variable}={_quote(value)}")
     return "\n".join(lines) + "\n"
 
 

@@ -24,11 +24,11 @@ if docker exec "$RJ" sh -c 'test -f /mnt/data/state.txt'; then
   echo "[bootstrap] /mnt/data/state.txt ya existe; omito osmdbt-create-diff."
 else
   echo "[bootstrap] creando state.txt inicial (osmdbt-create-diff -s 1)..."
-  docker exec "$RJ" /osmdbt/build/src/osmdbt-create-diff -c /osmdbt-config.yaml -s 1 || true
-  # EDATOS-5926: en una apidb VACÍA osmdbt no escribe log ni state.txt; lo inicializamos a seq 1 para que
-  # el pipeline arranque y la PRIMERA edición (seq 2) ya genere su adiff.
+  docker exec "$RJ" /osmdbt/build/src/osmdbt-create-diff -c /osmdbt-config.yaml -s 1
+  # EDATOS-5926: sin logs pendientes (apidb VACÍA) osmdbt sale con 0 sin escribir state.txt; lo inicializamos
+  # a seq 1 para que el pipeline arranque y la PRIMERA edición (seq 2) ya genere su adiff.
   if ! docker exec "$RJ" sh -c 'test -f /mnt/data/state.txt'; then
-    echo "[bootstrap] apidb vacía: escribo state.txt inicial (seq 1)."
+    echo "[bootstrap] sin cambios pendientes (apidb vacía): escribo state.txt inicial (seq 1)."
     docker exec "$RJ" sh -c 'printf "sequenceNumber=1\ntimestamp=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /mnt/data/state.txt'
   fi
 fi

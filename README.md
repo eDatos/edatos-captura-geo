@@ -93,6 +93,10 @@ generarla:
 docker run --rm edatos-config:v1 python -m edatos_config encrypt "la contraseña"
 ```
 
+La imagen `edatos-config:v1` la construye cualquier ejecución de `resolve-config.sh` o `up.sh`,
+antes de comprobar nada: si aún no la tienes, lanza `bash etc/scripts/bash/resolve-config.sh local`
+aunque aborte por falta de conexión.
+
 La configuración se extrae **en cada arranque**: no se cachea entre ejecuciones. Cambiar un valor
 en la tabla y volver a lanzar `up.sh` basta para que llegue a los contenedores. Y si falta una clave
 obligatoria o la tabla no responde, `up.sh` aborta **antes de levantar nada**, diciendo cuál falla.
