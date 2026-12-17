@@ -1,0 +1,7 @@
+# Finales de línea del meta-repo.
+# Este repo y sus scripts se consumen en contenedores Linux; `core.autocrlf=true`
+# global del host convierte a CRLF y rompe el shebang de los *.sh (gotcha conocido).
+# Forzamos LF en todo el texto, salvo los scripts nativos de Windows (.cmd/.bat).
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf

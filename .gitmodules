@@ -1,0 +1,32 @@
+[submodule "iD"]
+	path = iD
+	url = ../iD.git
+	branch = .
+[submodule "openstreetmap-cgimap"]
+	path = openstreetmap-cgimap
+	url = ../openstreetmap-cgimap.git
+	branch = .
+[submodule "openstreetmap-website"]
+	path = openstreetmap-website
+	url = ../openstreetmap-website.git
+	branch = .
+[submodule "osm-seed"]
+	path = osm-seed
+	url = ../osm-seed.git
+	branch = .
+[submodule "osmcha"]
+	path = osmcha
+	url = ../osmcha.git
+	branch = .
+[submodule "osmcha-django"]
+	path = osmcha-django
+	url = ../osmcha-django.git
+	branch = .
+[submodule "osmcha-frontend"]
+	path = osmcha-frontend
+	url = ../osmcha-frontend.git
+	branch = .
+[submodule "osmx-adiff-builder"]
+	path = osmx-adiff-builder
+	url = ../osmx-adiff-builder.git
+	branch = .

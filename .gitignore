@@ -1,0 +1,10 @@
+# Config de despliegue por entorno: trae credenciales/secretos -> NO versionar.
+# La plantilla sí se versiona.
+deploy.env
+deploy.env.*
+!deploy.env.example
+
+# EDATOS-5926: deploy.env generado, con los secretos ya descifrados.
+.runtime/
+__pycache__/
+*.py[cod]
